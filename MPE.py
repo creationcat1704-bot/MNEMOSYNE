@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 
 # ==========================================
-#          MNEMOSYNE v0.3.0 Alpha
-#          - Persistence Engine -
-#                 E-0.3.0-1
+#          MNEMOSYNE v0.4.0 Alpha
+#   - Linux Environment Management System -
+#                 E-0.4.0-1
 # ==========================================
 
 import argparse
@@ -13,22 +13,125 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import stat
 from pathlib import Path
 
+# ==========================================
+# INSTALLATION
+# ==========================================
+
+COMMAND_DIR = Path.home() / ".local" / "bin"
+COMMAND_LINK = COMMAND_DIR / "MLEMS"
+
+INSTALL_DIR = Path.home() / ".local" / "state" / "mlems"
+INSTALL_MARKER = INSTALL_DIR / "install.json"
+
+
+def installation_is_valid():
+    """Checks whether the MLEMS CLI installation is valid."""
+
+    script = Path(__file__).resolve()
+
+    if not INSTALL_MARKER.is_file():
+        return False
+
+    if not COMMAND_LINK.is_symlink():
+        return False
+
+    try:
+        with INSTALL_MARKER.open("r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        return (
+            data.get("script") == str(script)
+            and COMMAND_LINK.resolve() == script
+            and os.access(script, os.X_OK)
+        )
+
+    except (OSError, ValueError, json.JSONDecodeError):
+        return False
+
+
+def install_cli():
+    """Installs the MLEMS terminal command."""
+
+    script = Path(__file__).resolve()
+
+    COMMAND_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Make the Python script executable.
+    mode = script.stat().st_mode
+    script.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    # Handle an existing command link.
+    if COMMAND_LINK.is_symlink():
+        if COMMAND_LINK.resolve() != script:
+            if not COMMAND_LINK.exists():
+                COMMAND_LINK.unlink()
+            else:
+                raise FileExistsError(
+                    f"MLEMS command already points elsewhere: {COMMAND_LINK}"
+                )
+
+    elif COMMAND_LINK.exists():
+        raise FileExistsError(
+            f"Another file already uses the MLEMS command: {COMMAND_LINK}"
+        )
+
+    if not COMMAND_LINK.exists():
+        COMMAND_LINK.symlink_to(script)
+
+    # Save installation information.
+    INSTALL_DIR.mkdir(parents=True, exist_ok=True)
+
+    installation_data = {
+        "name": "MLEMS",
+        "version": PROJECT_VERSION,
+        "script": str(script),
+        "command": str(COMMAND_LINK)
+    }
+
+    INSTALL_MARKER.write_text(
+        json.dumps(installation_data, indent=2) + "\n",
+        encoding="utf-8"
+    )
+
+
+def ensure_installation():
+    """Runs the first-time installation when necessary."""
+
+    if installation_is_valid():
+        return
+
+    print("MLEMS: Installation required.")
+    print("Setting up MLEMS CLI...")
+
+    try:
+        install_cli()
+        print("MLEMS installation completed successfully.")
+
+        if str(COMMAND_DIR) not in os.environ.get("PATH", "").split(os.pathsep):
+            print("WARNING: ~/.local/bin is not in PATH.")
+            print('Add: export PATH="$HOME/.local/bin:$PATH"')
+
+    except OSError as error:
+        print(f"Installation failed: {error}", file=sys.stderr)
+        print("You can still use MLEMS with: python3 MPE.py")
 
 # ==========================================
 # VERSION INFORMATION
 # ==========================================
 
 PROJECT_NAME = "MNEMOSYNE"
-PROJECT_VERSION = "0.3.0"
+PROJECT_DESCRIPTION = "Linux Environment Management System"
+PROJECT_VERSION = "0.4.0"
 PROJECT_STAGE = "Alpha"
 
-ENGINE_VERSION = "0.3.0"
+ENGINE_VERSION = "0.4.0"
 MANIFEST_VERSION = 1
 
 VERSION_STRING = (
-    f"{PROJECT_NAME} v{PROJECT_VERSION} {PROJECT_STAGE} "
+    f"{PROJECT_NAME} v{PROJECT_VERSION} {PROJECT_STAGE} | {PROJECT_DESCRIPTION} | "
     f"E-{ENGINE_VERSION}-{MANIFEST_VERSION}"
 )
 
@@ -374,8 +477,8 @@ def apply_all():
 def list_settings():
     data = load_manifest()
 
-    print("MNEMOSYNE Persistence Engine")
-    print("============================")
+    print("MNEMOSYNE Linux Environment Management System")
+    print("=============================================")
     print(f"Manifest: {MANIFEST}")
     print(f"Version:  {data['version']}")
     print(f"Entries:  {len(data['settings'])}\n")
@@ -566,4 +669,5 @@ def main():
         sys.exit(1)
 
 if __name__ == "__main__":
+    ensure_installation()
     main()
