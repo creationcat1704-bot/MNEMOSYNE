@@ -46,6 +46,9 @@ ALLOWED_TYPES = {
     "bool"
 }
 
+# Platzhalter, den kreadconfig6 zurückgibt, wenn ein Schlüssel fehlt.
+MISSING_KEY = "__MNEMOSYNE_MISSING_KEY__"
+
 
 def load_manifest():
     if not MANIFEST.is_file():
@@ -116,19 +119,23 @@ def validate_setting(setting):
 
 
 def read_current_value(path, group, key):
+    """Liest einen KDE-Wert. Gibt None zurück, wenn der Schlüssel fehlt."""
+
     result = subprocess.run(
         [
             "kreadconfig6",
             "--file", str(path),
             "--group", group,
-            "--key", key
+            "--key", key,
+            "--default", MISSING_KEY
         ],
         capture_output=True,
         text=True,
         check=True
     )
 
-    return result.stdout.rstrip("\n")
+    value = result.stdout.rstrip("\n")
+    return None if value == MISSING_KEY else value
 
 
 def save_manifest(data):
@@ -166,6 +173,11 @@ def capture_setting(filename, group, key, value_type):
     data = load_manifest()
 
     current_value = read_current_value(config_path, group, key)
+
+    if current_value is None:
+        raise ValueError(
+            f"Schlüssel nicht gefunden: {filename} / {group} / {key}"
+        )
 
     new_entry = {
         "file": filename,
@@ -212,7 +224,8 @@ def apply_setting(filename, group, key):
     setting = next(
         (
             entry for entry in data["settings"]
-            if entry.get("file") == filename
+            if isinstance(entry, dict)
+            and entry.get("file") == filename
             and entry.get("group") == group
             and entry.get("key") == key
         ),
@@ -225,7 +238,16 @@ def apply_setting(filename, group, key):
             f"{filename} / {group} / {key}"
         )
 
+    apply_entry(setting)
+
+
+def apply_entry(setting):
+    """Prüft einen Manifest-Eintrag und wendet ihn an."""
+
     config_path = validate_setting(setting)
+    filename = setting["file"]
+    group = setting["group"]
+    key = setting["key"]
 
     if not config_path.is_file():
         raise FileNotFoundError(
@@ -246,7 +268,8 @@ def apply_setting(filename, group, key):
     if not isinstance(value, str):
         raise ValueError("Ungültiger oder fehlender Einstellungswert.")
 
-    command.append(value)
+    # "--" verhindert, dass Werte wie -0.5 als Option gelesen werden.
+    command.extend(["--", value])
 
     subprocess.run(command, check=True)
 
@@ -285,14 +308,15 @@ def apply_all():
     print(f"Gespeicherte Einstellungen: {total}\n")
 
     for index, setting in enumerate(settings, start=1):
-        filename = setting["file"]
-        group = setting["group"]
-        key = setting["key"]
+        entry = setting if isinstance(setting, dict) else {}
 
-        print(f"[{index}/{total}] {filename} / {group} / {key}")
+        print(
+            f"[{index}/{total}] {entry.get('file', '?')} / "
+            f"{entry.get('group', '?')} / {entry.get('key', '?')}"
+        )
 
         try:
-            apply_setting(filename, group, key)
+            apply_entry(setting)
             successful += 1
             print("Status: OK\n")
 
@@ -310,6 +334,8 @@ def apply_all():
     print(f"{total} Einstellungen verarbeitet.")
     print(f"{successful} erfolgreich.")
     print(f"{failed} fehlgeschlagen.")
+
+    return failed
 
 def list_settings():
     data = load_manifest()
@@ -336,7 +362,7 @@ def list_settings():
                 setting["group"],
                 setting["key"]
             )
-            print(f"Aktuell:     {current}")
+            print(f"Aktuell:     {'Schlüssel fehlt!' if current is None else current}")
         else:
             print("Aktuell:     Datei fehlt!")
 
@@ -408,7 +434,8 @@ def main():
             )
 
         elif args.command == "apply-all":
-            apply_all()
+            if apply_all():
+                sys.exit(1)
 
         elif args.command == "list":
             list_settings()
