@@ -3,8 +3,8 @@
 
 # THIS IS THE EA (Early access) BRANCH! I WILL FOR MOSTLY UPLOAD ALL MY PROGRESS ON HERE!
 
-[![Version](https://img.shields.io/badge/version-0.1.0--alpha-orange)]()
-[![Engine](https://img.shields.io/badge/engine-E--0.1.0--1-blue)]()
+[![Version](https://img.shields.io/badge/version-0.1.1--alpha-orange)]()
+[![Engine](https://img.shields.io/badge/engine-E--0.1.1--1-blue)]()
 [![Platform](https://img.shields.io/badge/platform-Linux-informational)]()
 
 A cross-distribution Linux environment management system designed to capture, preserve, restore and migrate system configurations and user environments.
@@ -82,9 +82,9 @@ MNEMOSYNE/
 
 ## Versioning
 
-Current release: **MNEMOSYNE v0.1.0 Alpha**
+Current release: **MNEMOSYNE v0.1.1 Alpha**
 
-Engine identifier: `E-0.1.0-1`
+Engine identifier: `E-0.1.1-1`
 
 Manifest schema version: `1`
 
