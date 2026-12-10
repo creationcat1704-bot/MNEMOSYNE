@@ -1,15 +1,14 @@
 # MNEMOSYNE
-# THIS IS THE EA (Early access) BRANCH! I WILL FOR MOSTLY UPLOAD ALL MY PROGRESS ON HERE!
+**Linux Environment Management System**
 
-**Selective KDE Configuration Persistence Engine**
+# THIS IS THE EA (Early access) BRANCH! I WILL FOR MOSTLY UPLOAD ALL MY PROGRESS ON HERE!
 
 [![Version](https://img.shields.io/badge/version-0.1.0--alpha-orange)]()
 [![Engine](https://img.shields.io/badge/engine-E--0.1.0--1-blue)]()
 [![Platform](https://img.shields.io/badge/platform-Linux-informational)]()
 
-MNEMOSYNE is a lightweight persistence engine designed to selectively preserve KDE configuration settings across Linux sessions.
-
-Instead of saving entire configuration files, MNEMOSYNE stores individual configuration values and restores them when needed.
+A cross-distribution Linux environment management system designed to capture, preserve, restore and migrate system configurations and user environments.
+as for now this is the Idea of it at least... currently MNEMOSYNE is still just a KDE-persistence engine. But i'm working on it!
 
 ## Features
 
