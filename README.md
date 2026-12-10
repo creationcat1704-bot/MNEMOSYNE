@@ -1,4 +1,5 @@
 # MNEMOSYNE
+# THIS IS THE EA (Early access) BRANCH! I WILL FOR MOSTLY UPLOAD ALL MY PROGRESS ON HERE!
 
 **Selective KDE Configuration Persistence Engine**
 
