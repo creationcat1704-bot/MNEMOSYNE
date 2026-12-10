@@ -17,6 +17,7 @@ as for now this is the Idea of it at least... currently MNEMOSYNE is still just 
 - **Apply** – Restore a specific saved setting.
 - **Apply-all** – Restore all saved settings.
 - **List** – Display stored settings.
+- **Remove** – Delete a saved setting from the manifest.
 - **Atomic manifest writes** – Protect the manifest during updates.
 - **Path validation** – Restrict configuration access to the user's KDE configuration directory.
 
@@ -54,6 +55,12 @@ Apply a saved setting:
 
 ```bash
 python3 MPE.py apply kwinrc Xwayland Scale
+```
+
+Remove a saved setting (your KDE configuration stays unchanged):
+
+```bash
+python3 MPE.py remove kwinrc Xwayland Scale
 ```
 
 Restore all saved settings:

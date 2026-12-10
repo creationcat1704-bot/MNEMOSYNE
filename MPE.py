@@ -219,6 +219,38 @@ def capture_setting(filename, group, key, value_type):
     print("\nManifest erfolgreich gespeichert.")
 
 
+def remove_setting(filename, group, key):
+    """Löscht einen Eintrag aus dem Manifest. KDE bleibt unverändert."""
+
+    data = load_manifest()
+
+    remaining = [
+        entry for entry in data["settings"]
+        if not (
+            isinstance(entry, dict)
+            and entry.get("file") == filename
+            and entry.get("group") == group
+            and entry.get("key") == key
+        )
+    ]
+
+    if len(remaining) == len(data["settings"]):
+        raise ValueError(
+            f"Einstellung nicht im Manifest gefunden: "
+            f"{filename} / {group} / {key}"
+        )
+
+    data["settings"] = remaining
+    save_manifest(data)
+
+    print("MNEMOSYNE REMOVE")
+    print("================")
+    print(f"Datei:     {filename}")
+    print(f"Gruppe:    {group}")
+    print(f"Schlüssel: {key}")
+    print("\nAus dem Manifest entfernt.")
+
+
 def apply_setting(filename, group, key):
     """Überträgt einen gespeicherten Wert in die aktuelle Sitzung."""
 
@@ -449,6 +481,15 @@ def main():
     apply_parser.add_argument("group")
     apply_parser.add_argument("key")
 
+    remove_parser = subparsers.add_parser(
+        "remove",
+        help="Remove a saved setting"
+    )
+
+    remove_parser.add_argument("file")
+    remove_parser.add_argument("group")
+    remove_parser.add_argument("key")
+
     subparsers.add_parser(
         "apply-all",
         help="Apply all permanent saved settings"
@@ -490,6 +531,13 @@ def main():
 
         elif args.command == "apply":
             apply_setting(
+                args.file,
+                args.group,
+                args.key
+            )
+
+        elif args.command == "remove":
+            remove_setting(
                 args.file,
                 args.group,
                 args.key
