@@ -41,38 +41,38 @@ Instead of saving entire configuration files, MNEMOSYNE stores individual config
 Run the engine using Python:
 
 ```bash
-python3 "MNEMOSYNE - Persistence Engine.py" --help
+python3 MPE.py --help
 ```
 
 Capture a setting:
 
 ```bash
-python3 "MNEMOSYNE - Persistence Engine.py" capture kwinrc Xwayland Scale double
+python3 MPE.py capture kwinrc Xwayland Scale double
 ```
 
 Apply a saved setting:
 
 ```bash
-python3 "MNEMOSYNE - Persistence Engine.py" apply kwinrc Xwayland Scale
+python3 MPE.py apply kwinrc Xwayland Scale
 ```
 
 Restore all saved settings:
 
 ```bash
-python3 "MNEMOSYNE - Persistence Engine.py" apply-all
+python3 MPE.py apply-all
 ```
 
 Display saved settings:
 
 ```bash
-python3 "MNEMOSYNE - Persistence Engine.py" list
+python3 MPE.py list
 ```
 
 ## Project structure
 
 ```text
 MNEMOSYNE/
-├── MNEMOSYNE - Persistence Engine.py
+├── MPE.py
 ├── manifest.json
 ├── README.md
 ├── LICENSE
