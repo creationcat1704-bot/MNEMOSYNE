@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 
 # ==========================================
-#          MNEMOSYNE v0.2.0 Alpha
+#          MNEMOSYNE v0.3.0 Alpha
 #          - Persistence Engine -
-#                 E-0.2.0-1
+#                 E-0.3.0-1
 # ==========================================
 
 import argparse
@@ -21,10 +21,10 @@ from pathlib import Path
 # ==========================================
 
 PROJECT_NAME = "MNEMOSYNE"
-PROJECT_VERSION = "0.2.0"
+PROJECT_VERSION = "0.3.0"
 PROJECT_STAGE = "Alpha"
 
-ENGINE_VERSION = "0.2.0"
+ENGINE_VERSION = "0.3.0"
 MANIFEST_VERSION = 1
 
 VERSION_STRING = (
