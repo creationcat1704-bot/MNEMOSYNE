@@ -76,8 +76,6 @@ MNEMOSYNE/
 ├── manifest.json
 ├── README.md
 ├── LICENSE
-└── documentation/
-    └── RELEASE_NOTES.md
 ```
 
 ## Versioning
