@@ -38,9 +38,8 @@ KDE_CONFIG = Path.home() / ".config"
 AUTOSTART_FILE = KDE_CONFIG / "autostart" / "mnemosyne.desktop"
 AUTOSTART_LOG = Path.home() / "mnemosyne.log"
 
-# MNEMOSYNE unterstützt grundsätzlich jede KDE-KConfig-Datei
-# innerhalb von ~/.config. Der Pfad wird in resolve_config_file()
-# sicher auf dieses Verzeichnis begrenzt.
+# MNEMOSYNE supports any KDE KConfig file inside ~/.config.
+# resolve_config_file() safely restricts paths to this directory.
 
 ALLOWED_TYPES = {
     "string",
@@ -49,43 +48,43 @@ ALLOWED_TYPES = {
     "bool"
 }
 
-# Platzhalter, den kreadconfig6 zurückgibt, wenn ein Schlüssel fehlt.
+# Placeholder returned by kreadconfig6 when a key is missing.
 MISSING_KEY = "__MNEMOSYNE_MISSING_KEY__"
 
 
 def load_manifest():
     if not MANIFEST.is_file():
-        raise FileNotFoundError(f"Manifest nicht gefunden: {MANIFEST}")
+        raise FileNotFoundError(f"Manifest not found: {MANIFEST}")
 
     with MANIFEST.open("r", encoding="utf-8") as file:
         data = json.load(file)
 
     if data.get("version") != 1:
-        raise ValueError("Unbekannte Manifest-Version.")
+        raise ValueError("Unknown manifest version.")
 
     if not isinstance(data.get("settings"), list):
-        raise ValueError("'settings' muss eine Liste sein.")
+        raise ValueError("'settings' must be a list.")
 
     return data
 
 
 def resolve_config_file(filename, require_exists=False):
     """
-    Löst einen relativen KDE-Konfigurationspfad sicher innerhalb
-    von ~/.config auf. Absolute Pfade, Pfad-Ausbrüche und Symlinks,
-    die aus ~/.config herausführen, werden abgewiesen.
+    Safely resolves a relative KDE config path inside ~/.config.
+    Rejects absolute paths, path traversal and symlinks that
+    lead outside of ~/.config.
     """
 
     if not isinstance(filename, str) or not filename.strip():
-        raise ValueError("Ungültiger oder fehlender Dateiname.")
+        raise ValueError("Invalid or missing file name.")
 
     relative_path = Path(filename)
 
     if relative_path.is_absolute():
-        raise ValueError("Absolute Pfade sind nicht erlaubt.")
+        raise ValueError("Absolute paths are not allowed.")
 
     if ".." in relative_path.parts or "\\" in filename or "\0" in filename:
-        raise ValueError("Unsicherer Konfigurationspfad.")
+        raise ValueError("Unsafe config path.")
 
     config_root = KDE_CONFIG.resolve()
     config_path = (config_root / relative_path).resolve()
@@ -94,12 +93,12 @@ def resolve_config_file(filename, require_exists=False):
         config_path.relative_to(config_root)
     except ValueError:
         raise ValueError(
-            f"Konfigurationsdatei liegt außerhalb von {config_root}: {filename}"
+            f"Config file is outside of {config_root}: {filename}"
         )
 
     if require_exists and not config_path.is_file():
         raise FileNotFoundError(
-            f"Konfigurationsdatei nicht gefunden: {config_path}"
+            f"Config file not found: {config_path}"
         )
 
     return config_path
@@ -107,22 +106,22 @@ def resolve_config_file(filename, require_exists=False):
 
 def validate_setting(setting):
     if not isinstance(setting, dict):
-        raise ValueError("Ungültiger Manifest-Eintrag.")
+        raise ValueError("Invalid manifest entry.")
 
     filename = setting.get("file")
 
     for field in ("group", "key", "type"):
         if not isinstance(setting.get(field), str) or not setting[field]:
-            raise ValueError(f"Ungültiges oder fehlendes Feld: {field}")
+            raise ValueError(f"Invalid or missing field: {field}")
 
     if setting["type"] not in ALLOWED_TYPES:
-        raise ValueError(f"Nicht unterstützter Typ: {setting['type']}")
+        raise ValueError(f"Unsupported type: {setting['type']}")
 
     return resolve_config_file(filename)
 
 
 def read_current_value(path, group, key):
-    """Liest einen KDE-Wert. Gibt None zurück, wenn der Schlüssel fehlt."""
+    """Reads a KDE value. Returns None if the key is missing."""
 
     result = subprocess.run(
         [
@@ -142,7 +141,7 @@ def read_current_value(path, group, key):
 
 
 def save_manifest(data):
-    """Schreibt das Manifest atomar."""
+    """Writes the manifest atomically."""
 
     fd, temporary_path = tempfile.mkstemp(
         prefix="manifest-",
@@ -166,10 +165,10 @@ def save_manifest(data):
 
 
 def capture_setting(filename, group, key, value_type):
-    """Erfasst einen aktuellen KDE-Wert im Manifest."""
+    """Captures a current KDE value into the manifest."""
 
     if value_type not in ALLOWED_TYPES:
-        raise ValueError(f"Nicht unterstützter Typ: {value_type}")
+        raise ValueError(f"Unsupported type: {value_type}")
 
     config_path = resolve_config_file(filename, require_exists=True)
 
@@ -179,7 +178,7 @@ def capture_setting(filename, group, key, value_type):
 
     if current_value is None:
         raise ValueError(
-            f"Schlüssel nicht gefunden: {filename} / {group} / {key}"
+            f"Key not found: {filename} / {group} / {key}"
         )
 
     new_entry = {
@@ -202,25 +201,25 @@ def capture_setting(filename, group, key, value_type):
 
     if existing:
         existing.update(new_entry)
-        action = "aktualisiert"
+        action = "updated"
     else:
         data["settings"].append(new_entry)
-        action = "neu gespeichert"
+        action = "newly saved"
 
     save_manifest(data)
 
     print("MNEMOSYNE CAPTURE")
     print("=================")
-    print(f"Datei:     {filename}")
-    print(f"Gruppe:    {group}")
-    print(f"Schlüssel: {key}")
-    print(f"Wert:      {current_value}")
+    print(f"File:      {filename}")
+    print(f"Group:     {group}")
+    print(f"Key:       {key}")
+    print(f"Value:     {current_value}")
     print(f"Status:    {action}")
-    print("\nManifest erfolgreich gespeichert.")
+    print("\nManifest saved successfully.")
 
 
 def remove_setting(filename, group, key):
-    """Löscht einen Eintrag aus dem Manifest. KDE bleibt unverändert."""
+    """Removes an entry from the manifest. KDE stays unchanged."""
 
     data = load_manifest()
 
@@ -236,7 +235,7 @@ def remove_setting(filename, group, key):
 
     if len(remaining) == len(data["settings"]):
         raise ValueError(
-            f"Einstellung nicht im Manifest gefunden: "
+            f"Setting not found in manifest: "
             f"{filename} / {group} / {key}"
         )
 
@@ -245,14 +244,14 @@ def remove_setting(filename, group, key):
 
     print("MNEMOSYNE REMOVE")
     print("================")
-    print(f"Datei:     {filename}")
-    print(f"Gruppe:    {group}")
-    print(f"Schlüssel: {key}")
-    print("\nAus dem Manifest entfernt.")
+    print(f"File:      {filename}")
+    print(f"Group:     {group}")
+    print(f"Key:       {key}")
+    print("\nRemoved from manifest.")
 
 
 def apply_setting(filename, group, key):
-    """Überträgt einen gespeicherten Wert in die aktuelle Sitzung."""
+    """Applies a saved value to the current session."""
 
     data = load_manifest()
 
@@ -269,7 +268,7 @@ def apply_setting(filename, group, key):
 
     if setting is None:
         raise ValueError(
-            f"Einstellung nicht im Manifest gefunden: "
+            f"Setting not found in manifest: "
             f"{filename} / {group} / {key}"
         )
 
@@ -277,7 +276,7 @@ def apply_setting(filename, group, key):
 
 
 def apply_entry(setting):
-    """Prüft einen Manifest-Eintrag und wendet ihn an."""
+    """Validates a manifest entry and applies it."""
 
     config_path = validate_setting(setting)
     filename = setting["file"]
@@ -286,7 +285,7 @@ def apply_entry(setting):
 
     if not config_path.is_file():
         raise FileNotFoundError(
-            f"Konfigurationsdatei fehlt: {config_path}"
+            f"Config file is missing: {config_path}"
         )
 
     command = [
@@ -301,9 +300,9 @@ def apply_entry(setting):
 
     value = setting.get("value")
     if not isinstance(value, str):
-        raise ValueError("Ungültiger oder fehlender Einstellungswert.")
+        raise ValueError("Invalid or missing setting value.")
 
-    # "--" verhindert, dass Werte wie -0.5 als Option gelesen werden.
+    # "--" prevents values like -0.5 from being read as an option.
     command.extend(["--", value])
 
     subprocess.run(command, check=True)
@@ -316,20 +315,20 @@ def apply_entry(setting):
 
     if current_value != setting["value"]:
         raise RuntimeError(
-            f"Apply fehlgeschlagen! Erwartet: "
-            f"{setting['value']}, erhalten: {current_value}"
+            f"Apply failed! Expected: "
+            f"{setting['value']}, got: {current_value}"
         )
 
     print("MNEMOSYNE APPLY")
     print("================")
-    print(f"Datei:       {filename}")
-    print(f"Gruppe:      {group}")
-    print(f"Schlüssel:   {key}")
-    print(f"Übernommen:  {current_value}")
-    print("\nApply erfolgreich!")
+    print(f"File:        {filename}")
+    print(f"Group:       {group}")
+    print(f"Key:         {key}")
+    print(f"Applied:     {current_value}")
+    print("\nApply successful!")
 
 def apply_all():
-    """Wendet alle permanent gespeicherten Einstellungen an."""
+    """Applies all permanently saved settings."""
 
     data = load_manifest()
     settings = data["settings"]
@@ -340,7 +339,7 @@ def apply_all():
 
     print("MNEMOSYNE PERMANENT APPLY")
     print("=========================")
-    print(f"Gespeicherte Einstellungen: {total}\n")
+    print(f"Saved settings: {total}\n")
 
     for index, setting in enumerate(settings, start=1):
         entry = setting if isinstance(setting, dict) else {}
@@ -363,12 +362,12 @@ def apply_all():
             RuntimeError
         ) as error:
             failed += 1
-            print(f"Status: FEHLER – {error}\n")
+            print(f"Status: ERROR – {error}\n")
 
     print("=========================")
-    print(f"{total} Einstellungen verarbeitet.")
-    print(f"{successful} erfolgreich.")
-    print(f"{failed} fehlgeschlagen.")
+    print(f"{total} settings processed.")
+    print(f"{successful} successful.")
+    print(f"{failed} failed.")
 
     return failed
 
@@ -379,17 +378,17 @@ def list_settings():
     print("============================")
     print(f"Manifest: {MANIFEST}")
     print(f"Version:  {data['version']}")
-    print(f"Einträge: {len(data['settings'])}\n")
+    print(f"Entries:  {len(data['settings'])}\n")
 
     for index, setting in enumerate(data["settings"], start=1):
         path = validate_setting(setting)
 
-        print(f"--- Einstellung {index} ---")
-        print(f"Datei:       {path}")
-        print(f"Gruppe:      {setting['group']}")
-        print(f"Schlüssel:   {setting['key']}")
-        print(f"Typ:         {setting['type']}")
-        print(f"Gespeichert: {setting['value']}")
+        print(f"--- Setting {index} ---")
+        print(f"File:        {path}")
+        print(f"Group:       {setting['group']}")
+        print(f"Key:         {setting['key']}")
+        print(f"Type:        {setting['type']}")
+        print(f"Saved:       {setting['value']}")
 
         if path.is_file():
             current = read_current_value(
@@ -397,14 +396,14 @@ def list_settings():
                 setting["group"],
                 setting["key"]
             )
-            print(f"Aktuell:     {'Schlüssel fehlt!' if current is None else current}")
+            print(f"Current:     {'Key is missing!' if current is None else current}")
         else:
-            print("Aktuell:     Datei fehlt!")
+            print("Current:     File is missing!")
 
         print()
 
 def build_autostart_entry():
-    """Erzeugt den Inhalt der Autostart-Datei für apply-all."""
+    """Builds the content of the autostart file for apply-all."""
 
     script = Path(__file__).resolve()
     command = (
@@ -412,7 +411,7 @@ def build_autostart_entry():
         f"> {shlex.quote(str(AUTOSTART_LOG))} 2>&1"
     )
 
-    # Escaping nach der Desktop-Entry-Spezifikation
+    # Escaping according to the Desktop Entry Specification
     for char in ("\\", '"', "`", "$"):
         command = command.replace(char, "\\" + char)
     command = command.replace("\\", "\\\\").replace("%", "%%")
@@ -426,30 +425,30 @@ def build_autostart_entry():
 
 
 def manage_autostart(action):
-    """Schaltet apply-all beim Login ein oder aus."""
+    """Enables or disables apply-all at login."""
 
     if action == "enable":
         AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
         AUTOSTART_FILE.write_text(build_autostart_entry(), encoding="utf-8")
-        print(f"Autostart aktiviert: {AUTOSTART_FILE}")
-        print(f"Log nach dem Login:  {AUTOSTART_LOG}")
+        print(f"Autostart enabled: {AUTOSTART_FILE}")
+        print(f"Log after login:   {AUTOSTART_LOG}")
 
     elif action == "disable":
         if AUTOSTART_FILE.is_file():
             AUTOSTART_FILE.unlink()
-            print("Autostart deaktiviert.")
+            print("Autostart disabled.")
         else:
-            print("Autostart war nicht aktiv.")
+            print("Autostart was not active.")
 
     elif not AUTOSTART_FILE.is_file():
-        print("Autostart: inaktiv")
+        print("Autostart: inactive")
 
     elif AUTOSTART_FILE.read_text(encoding="utf-8") == build_autostart_entry():
-        print("Autostart: aktiv")
+        print("Autostart: active")
 
     else:
-        print("Autostart: Eintrag veraltet oder geändert.")
-        print("Mit 'autostart enable' neu anlegen.")
+        print("Autostart: entry is outdated or modified.")
+        print("Run 'autostart enable' to recreate it.")
 
 
 def main():
@@ -469,7 +468,7 @@ def main():
 
     subparsers.add_parser(
         "list",
-        help="Shows all saved settings"
+        help="Show all saved settings"
     )
 
     apply_parser = subparsers.add_parser(
@@ -492,12 +491,12 @@ def main():
 
     subparsers.add_parser(
         "apply-all",
-        help="Apply all permanent saved settings"
+        help="Apply all permanently saved settings"
     )
 
     capture_parser = subparsers.add_parser(
         "capture",
-        help="Capture current settings permanent"
+        help="Capture a current setting permanently"
     )
 
     capture_parser.add_argument("file")
@@ -563,7 +562,7 @@ def main():
         json.JSONDecodeError,
         subprocess.CalledProcessError
     ) as error:
-        print(f"FEHLER: {error}", file=sys.stderr)
+        print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)
 
 if __name__ == "__main__":
