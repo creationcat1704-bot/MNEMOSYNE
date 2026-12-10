@@ -62,6 +62,14 @@ Restore all saved settings:
 python3 MPE.py apply-all
 ```
 
+Run `apply-all` automatically at login:
+
+```bash
+python3 MPE.py autostart enable
+python3 MPE.py autostart status
+python3 MPE.py autostart disable
+```
+
 Display saved settings:
 
 ```bash

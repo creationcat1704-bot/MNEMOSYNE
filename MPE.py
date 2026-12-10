@@ -9,6 +9,7 @@
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,8 @@ VERSION_STRING = (
 ENGINE_DIR = Path(__file__).resolve().parent
 MANIFEST = ENGINE_DIR / "manifest.json"
 KDE_CONFIG = Path.home() / ".config"
+AUTOSTART_FILE = KDE_CONFIG / "autostart" / "mnemosyne.desktop"
+AUTOSTART_LOG = Path.home() / "mnemosyne.log"
 
 # MNEMOSYNE unterstützt grundsätzlich jede KDE-KConfig-Datei
 # innerhalb von ~/.config. Der Pfad wird in resolve_config_file()
@@ -368,6 +371,55 @@ def list_settings():
 
         print()
 
+def build_autostart_entry():
+    """Erzeugt den Inhalt der Autostart-Datei für apply-all."""
+
+    script = Path(__file__).resolve()
+    command = (
+        f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} apply-all "
+        f"> {shlex.quote(str(AUTOSTART_LOG))} 2>&1"
+    )
+
+    # Escaping nach der Desktop-Entry-Spezifikation
+    for char in ("\\", '"', "`", "$"):
+        command = command.replace(char, "\\" + char)
+    command = command.replace("\\", "\\\\").replace("%", "%%")
+
+    return (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=MNEMOSYNE apply-all\n"
+        f'Exec=sh -c "{command}"\n'
+    )
+
+
+def manage_autostart(action):
+    """Schaltet apply-all beim Login ein oder aus."""
+
+    if action == "enable":
+        AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
+        AUTOSTART_FILE.write_text(build_autostart_entry(), encoding="utf-8")
+        print(f"Autostart aktiviert: {AUTOSTART_FILE}")
+        print(f"Log nach dem Login:  {AUTOSTART_LOG}")
+
+    elif action == "disable":
+        if AUTOSTART_FILE.is_file():
+            AUTOSTART_FILE.unlink()
+            print("Autostart deaktiviert.")
+        else:
+            print("Autostart war nicht aktiv.")
+
+    elif not AUTOSTART_FILE.is_file():
+        print("Autostart: inaktiv")
+
+    elif AUTOSTART_FILE.read_text(encoding="utf-8") == build_autostart_entry():
+        print("Autostart: aktiv")
+
+    else:
+        print("Autostart: Eintrag veraltet oder geändert.")
+        print("Mit 'autostart enable' neu anlegen.")
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="MNEMOSYNE",
@@ -415,6 +467,16 @@ def main():
         choices=sorted(ALLOWED_TYPES)
     )
 
+    autostart_parser = subparsers.add_parser(
+        "autostart",
+        help="Run apply-all automatically at login"
+    )
+
+    autostart_parser.add_argument(
+        "action",
+        choices=["enable", "disable", "status"]
+    )
+
     args = parser.parse_args()
 
     try:
@@ -436,6 +498,9 @@ def main():
         elif args.command == "apply-all":
             if apply_all():
                 sys.exit(1)
+
+        elif args.command == "autostart":
+            manage_autostart(args.action)
 
         elif args.command == "list":
             list_settings()
