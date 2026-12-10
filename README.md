@@ -4,7 +4,7 @@
 # THIS IS THE EA (Early access) BRANCH! I WILL FOR MOSTLY UPLOAD ALL MY PROGRESS ON HERE!
 
 [![Version](https://img.shields.io/badge/version-0.4.0--alpha-orange)]()
-[![Engine](https://img.shields.io/badge/engine-E--0.4.0--1-blue)]()
+[![Engine](https://img.shields.io/badge/engine-E--0.4.0--1-green)]()
 [![Platform](https://img.shields.io/badge/platform-Linux-informational)]()
 
 A cross-distribution Linux environment management system designed to capture, preserve, restore and migrate system configurations and user environments.
