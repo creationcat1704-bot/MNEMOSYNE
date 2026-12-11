@@ -96,6 +96,7 @@ MNEMOSYNE/
 ```
 **after first-time-use**
 ```
+~/.local/bin/
 ├── install.json
 ```
 
