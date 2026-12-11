@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 
 # ==========================================
-#          MNEMOSYNE v0.4.0 Alpha
+#         MNEMOSYNE v0.4.1-1 Alpha
 #   - Linux Environment Management System -
-#                 E-0.4.0-1
 # ==========================================
 
 import argparse
@@ -123,8 +122,8 @@ def ensure_installation():
 # ==========================================
 
 PROJECT_NAME = "M-L.E.M.S."
-PROJECT_DESCRIPTION = "Linux Environment Management System"
-PROJECT_VERSION = "0.4.0"
+PROJECT_DESCRIPTION = "MNEMOSYNE | Linux Environment Management System"
+PROJECT_VERSION = "0.4.1"
 PROJECT_STAGE = "Alpha"
 MANIFEST_VERSION = 1
 
