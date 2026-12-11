@@ -1,7 +1,6 @@
 # MNEMOSYNE
 **Linux Environment Management System**
 
-# THIS IS THE EA (Early access) BRANCH! I WILL FOR MOSTLY UPLOAD ALL MY PROGRESS ON HERE!
 
 [![Version](https://img.shields.io/badge/version-0.4.0--alpha-orange)]()
 [![Engine](https://img.shields.io/badge/engine-E--0.4.0--1-green)]()
@@ -42,52 +41,52 @@ as for now this is the Idea of it at least... currently MNEMOSYNE is still just 
 Run the engine using Python:
 
 ```bash
-python3 MPE.py --help
+python3 MLEMS.py --help
 ```
 
 Capture a setting:
 
 ```bash
-python3 MPE.py capture kwinrc Xwayland Scale double
+python3 MLEMS.py capture kwinrc Xwayland Scale double
 ```
 
 Apply a saved setting:
 
 ```bash
-python3 MPE.py apply kwinrc Xwayland Scale
+python3 MLEMS.py apply kwinrc Xwayland Scale
 ```
 
 Remove a saved setting (your KDE configuration stays unchanged):
 
 ```bash
-python3 MPE.py remove kwinrc Xwayland Scale
+python3 MLEMS.py remove kwinrc Xwayland Scale
 ```
 
 Restore all saved settings:
 
 ```bash
-python3 MPE.py apply-all
+python3 MLEMS.py apply-all
 ```
 
 Run `apply-all` automatically at login:
 
 ```bash
-python3 MPE.py autostart enable
-python3 MPE.py autostart status
-python3 MPE.py autostart disable
+python3 MLEMS.py autostart enable
+python3 MLEMS.py autostart status
+python3 MLEMS.py autostart disable
 ```
 
 Display saved settings:
 
 ```bash
-python3 MPE.py list
+python3 MLEMS.py list
 ```
 
 ## Project structure
 
 ```text
 MNEMOSYNE/
-├── MPE.py
+├── MLEMS.py
 ├── manifest.json
 ├── README.md
 ├── LICENSE
@@ -95,9 +94,9 @@ MNEMOSYNE/
 
 ## Versioning
 
-Current release: **MNEMOSYNE v0.4.0 Alpha**
+Current release: **MNEMOSYNE v0.4.1-1 Alpha**
 
-Engine identifier: `E-0.4.0-1`
+Engine identifier: `0.4.1`
 
 Manifest schema version: `1`
 
