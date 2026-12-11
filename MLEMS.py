@@ -84,7 +84,7 @@ def install_cli():
     # Save installation information.
     INSTALL_DIR.mkdir(parents=True, exist_ok=True)
 
-     installation_data = {
+    installation_data = {
         "name": "M-L.E.M.S.",
         "version": PROJECT_VERSION,
         "script": str(script),
