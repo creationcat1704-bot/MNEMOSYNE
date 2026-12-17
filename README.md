@@ -2,7 +2,7 @@
 **Linux Environment Management System**
 
 
-[![Version](https://img.shields.io/badge/Version-v1.0.0--2--alpha-red)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.0--2--open_beta-blue)]()
 [![Engine](https://img.shields.io/badge/Python-3.15.2-green)]()
 [![Platform](https://img.shields.io/badge/Platform-Linux-informational)]()
 
@@ -13,7 +13,7 @@ as for now this is the Idea of it at least... currently MNEMOSYNE manages settin
 
 - **Selective persistence** – Save only the settings you actually need.
 - **Multiple backends** – KDE (KConfig files) and GNOME (GSettings / dconf) in one manifest.
-- **Save** – Store individual KDE or GNOME settings.
+- **Save** – Store individual KDE or GNOME settings, or all keys in a KDE group.
 - **Apply** – Restore a specific saved setting (by its identifier, or by search term).
 - **Apply-all** – Restore all saved settings. Use `--dry-run` to preview the changes first.
 - **Update** – Refresh saved values from your current configuration.
@@ -74,6 +74,16 @@ python3 MLEMS.py save org.gnome.desktop.interface color-scheme
 
 For relocatable GNOME schemas append the path: `SCHEMA:/path/to/instance/`.
 
+### Save every key in a KDE group:
+
+```bash
+python3 MLEMS.py save-group kdeglobals General
+```
+
+The command prompts for each key's type. A type is suggested from the current
+value, but numeric and boolean-looking strings can be ambiguous; enter the
+correct type or press Enter to accept the suggestion.
+
 ### Apply a saved setting:
 
 ```
@@ -114,12 +124,54 @@ python3 MLEMS.py update kwinrc
 python3 MLEMS.py update --all
 ```
 
+### Use manifest profiles:
+
+The existing `manifest.json` remains the `default` profile. Named profiles use
+separate manifests in `~/.local/state/MLEMS/profiles/` and are created when
+their first setting is saved.
+
+```
+python3 MLEMS.py --profile work save kwinrc Xwayland Scale double
+python3 MLEMS.py --profile work apply-all
+python3 MLEMS.py apply-all --profile work
+python3 MLEMS.py profiles
+```
+
+`--profile` can appear before or after a command. Autostart created while a
+profile is selected also uses that profile.
+
+### Machine-readable JSON output:
+
+Use `--json` before or after a command:
+
+```
+python3 MLEMS.py --json --profile work list
+python3 MLEMS.py apply-all --json --profile work
+```
+
+JSON responses contain `ok`, `command`, `profile`, `manifest`, `exit_code` and
+`output`. Errors are written as JSON to stderr with an `error` object.
+
 ### Run `apply-all` automatically at login:
 
 ```
 python3 MLEMS.py autostart enable
 python3 MLEMS.py autostart status
 python3 MLEMS.py autostart disable
+```
+
+For a Plasma systemd user service ordered after `plasma-workspace.target`:
+
+```
+python3 MLEMS.py autostart enable --method systemd
+python3 MLEMS.py autostart status --method systemd
+python3 MLEMS.py autostart disable --method systemd
+```
+
+Service output is available in the user journal:
+
+```
+journalctl --user -u mnemosyne.service
 ```
 
 ### Display all saved settings:
@@ -141,6 +193,18 @@ python3 MLEMS.py list scale
 python3 MLEMS.py list --changed
 python3 MLEMS.py list --changed kwinrc
 ```
+
+## Shell completion
+
+Completion candidates are read from the manifest and include KDE files, groups
+and keys, as well as GNOME schemas and keys.
+
+- **Bash:** add `source /path/to/MNEMOSYNE/completions/mlems.bash` to `~/.bashrc`.
+- **Zsh:** add `/path/to/MNEMOSYNE/completions` to `fpath` in `~/.zshrc`, then run `autoload -Uz compinit && compinit`.
+- **Fish:** copy `completions/MLEMS.fish` to `~/.config/fish/completions/MLEMS.fish`.
+
+Start a new shell (or source the completion file) and use Tab after `MLEMS`,
+`apply`, `remove`, `save` or `save-group`.
 
 ## Manifest format
 
@@ -165,6 +229,10 @@ MNEMOSYNE/
 ├── MLEMS.py
 ├── manifest.json
 ├── README.md
+├── completions/
+│   ├── mlems.bash
+│   ├── _mlems
+│   └── MLEMS.fish
 ├── LICENSE
 ```
 **after first-time-use**
@@ -175,13 +243,13 @@ MNEMOSYNE/
 
 ## Versioning
 
-Current release: **MNEMOSYNE v1.0.0-2 | Alpha**
+Current release: **MNEMOSYNE v1.2.0-2 | Open Beta**
 
-Engine identifier: `1.0.0`
+Engine identifier: `1.2.0`
 
 Manifest schema version: `2`
 
-Development Stage: `Alpha`
+Development Stage: `Open Beta`
 
 ## License
 
