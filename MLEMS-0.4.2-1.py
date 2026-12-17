@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 # ==========================================
-#         MNEMOSYNE v0.4.2-1 Alpha
+#         MNEMOSYNE v0.5.0-1 Alpha
 #   - Linux Environment Management System -
 #                 By Cat
 # ==========================================
@@ -124,7 +124,7 @@ def ensure_installation():
 
 PROJECT_NAME = "M-L.E.M.S."
 PROJECT_DESCRIPTION = "MNEMOSYNE | Linux Environment Management System"
-PROJECT_VERSION = "0.4.2"
+PROJECT_VERSION = "0.5.0"
 PROJECT_STAGE = "Alpha"
 MANIFEST_VERSION = 1
 
@@ -471,16 +471,48 @@ def apply_all():
 
     return failed
 
-def list_settings():
+def setting_matches(setting, search):
+    """Checks whether a setting matches the search term (case-insensitive).
+
+    Searches in the file name, group and key."""
+
+    if not search:
+        return True
+
+    needle = search.casefold()
+
+    return any(
+        needle in str(setting.get(field, "")).casefold()
+        for field in ("file", "group", "key")
+    )
+
+
+def list_settings(search=None):
     data = load_manifest()
+    total = len(data["settings"])
+
+    matches = [
+        (index, setting)
+        for index, setting in enumerate(data["settings"], start=1)
+        if setting_matches(setting, search)
+    ]
 
     print("MNEMOSYNE Linux Environment Management System")
     print("=============================================")
     print(f"Manifest: {MANIFEST}")
     print(f"Version:  {data['version']}")
-    print(f"Entries:  {len(data['settings'])}\n")
 
-    for index, setting in enumerate(data["settings"], start=1):
+    if search:
+        print(f"Search:   {search}")
+        print(f"Entries:  {len(matches)} of {total}\n")
+    else:
+        print(f"Entries:  {total}\n")
+
+    if search and not matches:
+        print(f"No settings found for: {search}")
+        return
+
+    for index, setting in matches:
         path = validate_setting(setting)
 
         print(f"--- Setting {index} ---")
@@ -566,9 +598,16 @@ def main():
 
     subparsers = parser.add_subparsers(dest="command")
 
-    subparsers.add_parser(
+    list_parser = subparsers.add_parser(
         "list",
-        help="Show all saved settings"
+        help="Show all saved settings (optionally filtered by a search term)"
+    )
+
+    list_parser.add_argument(
+        "search",
+        nargs="?",
+        default=None,
+        help="Only show settings whose file, group or key contains this text"
     )
 
     apply_parser = subparsers.add_parser(
@@ -650,7 +689,7 @@ def main():
             manage_autostart(args.action)
 
         elif args.command == "list":
-            list_settings()
+            list_settings(args.search)
 
         else:
             parser.print_help()
