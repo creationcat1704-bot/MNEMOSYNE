@@ -2,7 +2,7 @@
 **Linux Environment Management System**
 
 
-[![Version](https://img.shields.io/badge/Version-v0.4.2--1--alpha-red)]()
+[![Version](https://img.shields.io/badge/Version-v0.5.0--1--alpha-red)]()
 [![Engine](https://img.shields.io/badge/Python-3.15.2-green)]()
 [![Platform](https://img.shields.io/badge/Platform-Linux-informational)]()
 
@@ -15,7 +15,7 @@ as for now this is the Idea of it at least... currently MNEMOSYNE is still just 
 - **Capture** – Store individual KDE configuration values.
 - **Apply** – Restore a specific saved setting.
 - **Apply-all** – Restore all saved settings.
-- **List** – Display stored settings.
+- **List** – Display stored settings, optionally filtered by a search term.
 - **Remove** – Delete a saved setting from the manifest.
 - **Atomic manifest writes** – Protect the manifest during updates.
 - **Path validation** – Restrict configuration access to the user's KDE configuration directory.
@@ -85,6 +85,13 @@ python3 MLEMS.py autostart disable
 python3 MLEMS.py list
 ```
 
+### Search saved settings (matches file, group or key, case-insensitive):
+
+```
+python3 MLEMS.py list kwinrc
+python3 MLEMS.py list scale
+```
+
 ## Project structure
 
 ```
@@ -102,9 +109,9 @@ MNEMOSYNE/
 
 ## Versioning
 
-Current release: **MNEMOSYNE v0.4.1-1 | Alpha**
+Current release: **MNEMOSYNE v0.5.0-1 | Alpha**
 
-Engine identifier: `0.4.2`
+Engine identifier: `0.5.0`
 
 Manifest schema version: `1`
 
