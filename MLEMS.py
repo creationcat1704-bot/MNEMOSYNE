@@ -264,8 +264,8 @@ def save_manifest(data):
         raise
 
 
-def capture_setting(filename, group, key, value_type):
-    """Captures a current KDE value into the manifest."""
+def save_setting(filename, group, key, value_type):
+    """Saves a current KDE value into the manifest."""
 
     if value_type not in ALLOWED_TYPES:
         raise ValueError(f"Unsupported type: {value_type}")
@@ -308,8 +308,8 @@ def capture_setting(filename, group, key, value_type):
 
     save_manifest(data)
 
-    print("MNEMOSYNE CAPTURE")
-    print("=================")
+    print("MNEMOSYNE SAVE")
+    print("==============")
     print(f"File:      {filename}")
     print(f"Group:     {group}")
     print(f"Key:       {key}")
@@ -427,8 +427,11 @@ def apply_entry(setting):
     print(f"Applied:     {current_value}")
     print("\nApply successful!")
 
-def apply_all():
-    """Applies all permanently saved settings."""
+def apply_all(dry_run=False):
+    """Applies all permanently saved settings.
+
+    With dry_run=True nothing is written; MNEMOSYNE only reports
+    what apply-all would change."""
 
     data = load_manifest()
     settings = data["settings"]
@@ -436,9 +439,17 @@ def apply_all():
     total = len(settings)
     successful = 0
     failed = 0
+    would_change = 0
+    unchanged = 0
 
-    print("MNEMOSYNE PERMANENT APPLY")
-    print("=========================")
+    if dry_run:
+        print("MNEMOSYNE APPLY-ALL (DRY RUN)")
+        print("=============================")
+        print("Nothing will be written.")
+    else:
+        print("MNEMOSYNE APPLY-ALL")
+        print("===================")
+
     print(f"Saved settings: {total}\n")
 
     for index, setting in enumerate(settings, start=1):
@@ -450,9 +461,24 @@ def apply_all():
         )
 
         try:
-            apply_entry(setting)
-            successful += 1
-            print("Status: OK\n")
+            if dry_run:
+                path, state, current = get_current_state(setting)
+
+                if state == "file_missing":
+                    raise FileNotFoundError(f"Config file is missing: {path}")
+
+                if state == "ok" and current == setting.get("value"):
+                    unchanged += 1
+                    print("Status: unchanged\n")
+                else:
+                    would_change += 1
+                    shown = "<missing key>" if current is None else current
+                    print(f"Status: would change: {shown} -> {setting.get('value')}\n")
+
+            else:
+                apply_entry(setting)
+                successful += 1
+                print("Status: OK\n")
 
         except (
             OSError,
@@ -464,10 +490,17 @@ def apply_all():
             failed += 1
             print(f"Status: ERROR – {error}\n")
 
-    print("=========================")
-    print(f"{total} settings processed.")
-    print(f"{successful} successful.")
-    print(f"{failed} failed.")
+    if dry_run:
+        print("=============================")
+        print(f"{total} settings checked (dry run).")
+        print(f"{would_change} would change.")
+        print(f"{unchanged} already up to date.")
+        print(f"{failed} failed.")
+    else:
+        print("===================")
+        print(f"{total} settings processed.")
+        print(f"{successful} successful.")
+        print(f"{failed} failed.")
 
     return failed
 
@@ -487,15 +520,42 @@ def setting_matches(setting, search):
     )
 
 
-def list_settings(search=None):
+def get_current_state(setting):
+    """Validates a manifest entry and reads its current KDE value.
+
+    Returns (path, state, current) with state being one of:
+    "ok", "key_missing" or "file_missing"."""
+
+    path = validate_setting(setting)
+
+    if not path.is_file():
+        return path, "file_missing", None
+
+    current = read_current_value(path, setting["group"], setting["key"])
+
+    if current is None:
+        return path, "key_missing", None
+
+    return path, "ok", current
+
+
+def list_settings(search=None, changed_only=False):
     data = load_manifest()
     total = len(data["settings"])
 
-    matches = [
-        (index, setting)
-        for index, setting in enumerate(data["settings"], start=1)
-        if setting_matches(setting, search)
-    ]
+    rows = []
+
+    for index, setting in enumerate(data["settings"], start=1):
+        if not setting_matches(setting, search):
+            continue
+
+        path, state, current = get_current_state(setting)
+        changed = state != "ok" or current != setting["value"]
+
+        if changed_only and not changed:
+            continue
+
+        rows.append((index, setting, path, state, current))
 
     print("MNEMOSYNE Linux Environment Management System")
     print("=============================================")
@@ -504,17 +564,25 @@ def list_settings(search=None):
 
     if search:
         print(f"Search:   {search}")
-        print(f"Entries:  {len(matches)} of {total}\n")
+
+    if changed_only:
+        print("Filter:   changed only")
+
+    if search or changed_only:
+        print(f"Entries:  {len(rows)} of {total}\n")
     else:
         print(f"Entries:  {total}\n")
 
-    if search and not matches:
-        print(f"No settings found for: {search}")
+    if not rows:
+        if changed_only and search:
+            print(f"No changed settings found for: {search}")
+        elif changed_only:
+            print("No changed settings. Everything matches the manifest.")
+        elif search:
+            print(f"No settings found for: {search}")
         return
 
-    for index, setting in matches:
-        path = validate_setting(setting)
-
+    for index, setting, path, state, current in rows:
         print(f"--- Setting {index} ---")
         print(f"File:        {path}")
         print(f"Group:       {setting['group']}")
@@ -522,17 +590,142 @@ def list_settings(search=None):
         print(f"Type:        {setting['type']}")
         print(f"Saved:       {setting['value']}")
 
-        if path.is_file():
-            current = read_current_value(
-                path,
-                setting["group"],
-                setting["key"]
-            )
-            print(f"Current:     {'Key is missing!' if current is None else current}")
-        else:
+        if state == "file_missing":
             print("Current:     File is missing!")
+        elif state == "key_missing":
+            print("Current:     Key is missing!")
+        else:
+            print(f"Current:     {current}")
 
         print()
+
+
+def update_settings(search=None, update_all=False):
+    """Re-reads the current KDE values of saved settings into the manifest."""
+
+    if search and update_all:
+        raise ValueError("Use either a search term or --all, not both.")
+
+    if not search and not update_all:
+        raise ValueError(
+            "Please give a search term or use --all to update every setting."
+        )
+
+    data = load_manifest()
+
+    targets = [
+        setting for setting in data["settings"]
+        if isinstance(setting, dict) and setting_matches(setting, search)
+    ]
+
+    if not targets:
+        raise ValueError(f"No settings found for: {search}")
+
+    updated = 0
+    unchanged = 0
+    skipped = 0
+
+    print("MNEMOSYNE UPDATE")
+    print("================")
+    print(f"Settings to check: {len(targets)}\n")
+
+    for setting in targets:
+        label = f"{setting['file']} / {setting['group']} / {setting['key']}"
+
+        path, state, current = get_current_state(setting)
+
+        if state == "file_missing":
+            skipped += 1
+            print(f"{label}\n  Skipped: config file is missing.\n")
+
+        elif state == "key_missing":
+            skipped += 1
+            print(f"{label}\n  Skipped: key is missing.\n")
+
+        elif current == setting["value"]:
+            unchanged += 1
+            print(f"{label}\n  Unchanged: {current}\n")
+
+        else:
+            print(f"{label}\n  Updated: {setting['value']} -> {current}\n")
+            setting["value"] = current
+            updated += 1
+
+    if updated:
+        save_manifest(data)
+
+    print("================")
+    print(f"{updated} updated.")
+    print(f"{unchanged} unchanged.")
+    print(f"{skipped} skipped.")
+
+    if updated:
+        print("\nManifest saved successfully.")
+
+
+def select_setting(search):
+    """Finds exactly one manifest entry by search term.
+
+    With several matches the user can choose one in an interactive
+    terminal. Without a terminal MNEMOSYNE refuses to guess."""
+
+    data = load_manifest()
+
+    matches = [
+        setting for setting in data["settings"]
+        if isinstance(setting, dict) and setting_matches(setting, search)
+    ]
+
+    if not matches:
+        raise ValueError(f"No settings found for: {search}")
+
+    if len(matches) == 1:
+        return matches[0]
+
+    print(f"{len(matches)} settings match '{search}':\n")
+
+    for number, setting in enumerate(matches, start=1):
+        print(
+            f"  [{number}] {setting.get('file')} / "
+            f"{setting.get('group')} / {setting.get('key')}"
+        )
+
+    if not sys.stdin.isatty():
+        raise ValueError(
+            "Search is ambiguous. Use a more specific term "
+            "or give file, group and key."
+        )
+
+    try:
+        choice = input("\nSelect a number (Enter to cancel): ").strip()
+    except EOFError:
+        choice = ""
+
+    if not choice:
+        raise ValueError("Cancelled.")
+
+    if not choice.isdigit() or not 1 <= int(choice) <= len(matches):
+        raise ValueError("Invalid selection.")
+
+    print()
+    return matches[int(choice) - 1]
+
+
+def resolve_target(parts):
+    """Turns command arguments into (file, group, key).
+
+    Accepts either file, group and key (exact) or a single search term."""
+
+    if len(parts) == 3:
+        return tuple(parts)
+
+    if len(parts) == 1:
+        setting = select_setting(parts[0])
+        return setting.get("file"), setting.get("group"), setting.get("key")
+
+    raise ValueError(
+        "Use either one search term or exactly three values: file group key."
+    )
 
 def build_autostart_entry():
     """Builds the content of the autostart file for apply-all."""
@@ -610,38 +803,72 @@ def main():
         help="Only show settings whose file, group or key contains this text"
     )
 
+    list_parser.add_argument(
+        "--changed",
+        action="store_true",
+        help="Only show settings whose current value differs from the saved one"
+    )
+
     apply_parser = subparsers.add_parser(
         "apply",
         help="Apply a saved setting"
     )
 
-    apply_parser.add_argument("file")
-    apply_parser.add_argument("group")
-    apply_parser.add_argument("key")
+    apply_parser.add_argument(
+        "target",
+        nargs="+",
+        help="Either FILE GROUP KEY, or a single search term"
+    )
 
     remove_parser = subparsers.add_parser(
         "remove",
         help="Remove a saved setting"
     )
 
-    remove_parser.add_argument("file")
-    remove_parser.add_argument("group")
-    remove_parser.add_argument("key")
+    remove_parser.add_argument(
+        "target",
+        nargs="+",
+        help="Either FILE GROUP KEY, or a single search term"
+    )
 
-    subparsers.add_parser(
+    apply_all_parser = subparsers.add_parser(
         "apply-all",
         help="Apply all permanently saved settings"
     )
 
-    capture_parser = subparsers.add_parser(
-        "capture",
-        help="Capture a current setting permanently"
+    apply_all_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Only show what would change, without writing anything"
     )
 
-    capture_parser.add_argument("file")
-    capture_parser.add_argument("group")
-    capture_parser.add_argument("key")
-    capture_parser.add_argument(
+    update_parser = subparsers.add_parser(
+        "update",
+        help="Update saved values from the current KDE configuration"
+    )
+
+    update_parser.add_argument(
+        "search",
+        nargs="?",
+        default=None,
+        help="Only update settings whose file, group or key contains this text"
+    )
+
+    update_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Update every saved setting"
+    )
+
+    save_parser = subparsers.add_parser(
+        "save",
+        help="Save a current setting permanently"
+    )
+
+    save_parser.add_argument("file")
+    save_parser.add_argument("group")
+    save_parser.add_argument("key")
+    save_parser.add_argument(
         "type",
         choices=sorted(ALLOWED_TYPES)
     )
@@ -659,8 +886,8 @@ def main():
     args = parser.parse_args()
 
     try:
-        if args.command == "capture":
-            capture_setting(
+        if args.command == "save":
+            save_setting(
                 args.file,
                 args.group,
                 args.key,
@@ -668,28 +895,23 @@ def main():
             )
 
         elif args.command == "apply":
-            apply_setting(
-                args.file,
-                args.group,
-                args.key
-            )
+            apply_setting(*resolve_target(args.target))
 
         elif args.command == "remove":
-            remove_setting(
-                args.file,
-                args.group,
-                args.key
-            )
+            remove_setting(*resolve_target(args.target))
 
         elif args.command == "apply-all":
-            if apply_all():
+            if apply_all(dry_run=args.dry_run):
                 sys.exit(1)
+
+        elif args.command == "update":
+            update_settings(args.search, update_all=args.all)
 
         elif args.command == "autostart":
             manage_autostart(args.action)
 
         elif args.command == "list":
-            list_settings(args.search)
+            list_settings(args.search, changed_only=args.changed)
 
         else:
             parser.print_help()
