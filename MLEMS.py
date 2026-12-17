@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 
 # ==========================================
-#         MNEMOSYNE v0.6.0-1 Alpha
+#         MNEMOSYNE v1.0.0-2 Alpha
 #   - Linux Environment Management System -
 #                 By Cat
 # ==========================================
@@ -9,7 +9,9 @@
 import argparse
 import json
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -124,9 +126,9 @@ def ensure_installation():
 
 PROJECT_NAME = "M-L.E.M.S."
 PROJECT_DESCRIPTION = "MNEMOSYNE | Linux Environment Management System"
-PROJECT_VERSION = "0.6.0"
+PROJECT_VERSION = "1.0.0"
 PROJECT_STAGE = "Alpha"
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 VERSION_STRING = (
     f"{PROJECT_NAME} v{PROJECT_VERSION}-{MANIFEST_VERSION} {PROJECT_STAGE} | {PROJECT_DESCRIPTION} |"
@@ -159,7 +161,7 @@ def load_manifest():
     with MANIFEST.open("r", encoding="utf-8") as file:
         data = json.load(file)
 
-    if data.get("version") != 1:
+    if data.get("version") != 2:
         raise ValueError("Unknown manifest version.")
 
     if not isinstance(data.get("settings"), list):
@@ -204,9 +206,117 @@ def resolve_config_file(filename, require_exists=False):
     return config_path
 
 
-def validate_setting(setting):
+# ==========================================
+# BACKENDS
+# ==========================================
+
+# MNEMOSYNE manages settings through "backends":
+#   kde   – KDE KConfig files in ~/.config (kreadconfig6 / kwriteconfig6)
+#   gnome – GNOME GSettings / dconf (gsettings)
+#
+# Manifest entries without a "backend" field are KDE entries. This keeps
+# every manifest created by earlier versions working unchanged.
+
+BACKEND_KDE = "kde"
+BACKEND_GNOME = "gnome"
+DEFAULT_BACKEND = BACKEND_KDE
+
+# Fields that identify an entry for each backend.
+IDENTITY_FIELDS = {
+    BACKEND_KDE: ("file", "group", "key"),
+    BACKEND_GNOME: ("schema", "key"),
+}
+
+# External tools each backend needs.
+BACKEND_TOOLS = {
+    BACKEND_KDE: ("kreadconfig6", "kwriteconfig6"),
+    BACKEND_GNOME: ("gsettings",),
+}
+
+# GSettings schema ids, optionally with a path for relocatable schemas
+# (SCHEMA:/path/to/instance/), and GSettings key names.
+GSETTINGS_SCHEMA_PATTERN = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.-]*(:/[A-Za-z0-9_/.-]*/)?$"
+)
+GSETTINGS_KEY_PATTERN = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+
+
+class BackendUnavailableError(RuntimeError):
+    """Raised when the tools of a backend are not installed."""
+
+
+def get_backend(setting):
+    """Returns the backend of a manifest entry ('kde' if not specified)."""
+
     if not isinstance(setting, dict):
         raise ValueError("Invalid manifest entry.")
+
+    backend = setting.get("backend", DEFAULT_BACKEND)
+
+    if backend not in IDENTITY_FIELDS:
+        raise ValueError(f"Unsupported backend: {backend}")
+
+    return backend
+
+
+def describe_setting(setting):
+    """Short readable name of an entry, e.g. 'kwinrc / Xwayland / Scale'."""
+
+    try:
+        backend = get_backend(setting)
+    except ValueError:
+        return "?"
+
+    return " / ".join(
+        str(setting.get(field, "?")) for field in IDENTITY_FIELDS[backend]
+    )
+
+
+def entry_identity(setting):
+    """Returns the identifying values of an entry as a tuple."""
+
+    backend = get_backend(setting)
+    return tuple(setting.get(field) for field in IDENTITY_FIELDS[backend])
+
+
+def missing_tool(backend):
+    """Returns the name of a missing tool of the backend, or None."""
+
+    for tool in BACKEND_TOOLS[backend]:
+        if shutil.which(tool) is None:
+            return tool
+
+    return None
+
+
+def require_backend_tools(backend):
+    tool = missing_tool(backend)
+
+    if tool:
+        raise BackendUnavailableError(
+            f"{tool} not found (needed for {backend} settings)."
+        )
+
+
+def validate_gsettings_names(schema, key):
+    if not isinstance(schema, str) or not GSETTINGS_SCHEMA_PATTERN.match(schema):
+        raise ValueError(f"Invalid GSettings schema: {schema}")
+
+    if not isinstance(key, str) or not GSETTINGS_KEY_PATTERN.match(key):
+        raise ValueError(f"Invalid GSettings key: {key}")
+
+
+def validate_setting(setting):
+    """Validates a manifest entry.
+
+    Returns the resolved config path for KDE entries and None for
+    GNOME entries."""
+
+    backend = get_backend(setting)
+
+    if backend == BACKEND_GNOME:
+        validate_gsettings_names(setting.get("schema"), setting.get("key"))
+        return None
 
     filename = setting.get("file")
 
@@ -240,6 +350,29 @@ def read_current_value(path, group, key):
     return None if value == MISSING_KEY else value
 
 
+def read_gsettings_value(schema, key):
+    """Reads a GSettings value in GVariant text format.
+
+    Returns None if the schema or key does not exist."""
+
+    result = subprocess.run(
+        ["gsettings", "get", schema, key],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "LC_ALL": "C"}
+    )
+
+    if result.returncode != 0:
+        error = result.stderr.strip()
+
+        if error.startswith(("No such schema", "No such key")):
+            return None
+
+        raise RuntimeError(f"gsettings failed: {error or 'unknown error'}")
+
+    return result.stdout.rstrip("\n")
+
+
 def save_manifest(data):
     """Writes the manifest atomically."""
 
@@ -264,11 +397,56 @@ def save_manifest(data):
         raise
 
 
+def entry_matches(entry, backend, parts):
+    """Checks whether a manifest entry has the given backend and identity."""
+
+    if not isinstance(entry, dict):
+        return False
+
+    try:
+        entry_backend = get_backend(entry)
+    except ValueError:
+        return False
+
+    return (
+        entry_backend == backend
+        and entry_identity(entry) == tuple(parts)
+    )
+
+
+def find_setting(data, backend, parts):
+    return next(
+        (
+            entry for entry in data["settings"]
+            if entry_matches(entry, backend, parts)
+        ),
+        None
+    )
+
+
+def upsert_setting(data, new_entry):
+    """Adds a new entry or updates an existing one.
+
+    Returns 'updated' or 'newly saved'."""
+
+    backend = get_backend(new_entry)
+    existing = find_setting(data, backend, entry_identity(new_entry))
+
+    if existing:
+        existing.update(new_entry)
+        return "updated"
+
+    data["settings"].append(new_entry)
+    return "newly saved"
+
+
 def save_setting(filename, group, key, value_type):
     """Saves a current KDE value into the manifest."""
 
     if value_type not in ALLOWED_TYPES:
         raise ValueError(f"Unsupported type: {value_type}")
+
+    require_backend_tools(BACKEND_KDE)
 
     config_path = resolve_config_file(filename, require_exists=True)
 
@@ -281,35 +459,19 @@ def save_setting(filename, group, key, value_type):
             f"Key not found: {filename} / {group} / {key}"
         )
 
-    new_entry = {
+    # KDE entries stay in their original format (no "backend" field).
+    action = upsert_setting(data, {
         "file": filename,
         "group": group,
         "key": key,
         "type": value_type,
         "value": current_value
-    }
-
-    existing = next(
-        (
-            entry for entry in data["settings"]
-            if entry.get("file") == filename
-            and entry.get("group") == group
-            and entry.get("key") == key
-        ),
-        None
-    )
-
-    if existing:
-        existing.update(new_entry)
-        action = "updated"
-    else:
-        data["settings"].append(new_entry)
-        action = "newly saved"
+    })
 
     save_manifest(data)
 
-    print("MNEMOSYNE SAVE")
-    print("==============")
+    print("MNEMOSYNE SAVE KDE")
+    print("==================")
     print(f"File:      {filename}")
     print(f"Group:     {group}")
     print(f"Key:       {key}")
@@ -318,25 +480,50 @@ def save_setting(filename, group, key, value_type):
     print("\nManifest saved successfully.")
 
 
-def remove_setting(filename, group, key):
-    """Removes an entry from the manifest. KDE stays unchanged."""
+def save_gnome_setting(schema, key):
+    """Saves a current GNOME (GSettings) value into the manifest."""
+
+    validate_gsettings_names(schema, key)
+    require_backend_tools(BACKEND_GNOME)
+
+    data = load_manifest()
+
+    current_value = read_gsettings_value(schema, key)
+
+    if current_value is None:
+        raise ValueError(f"Key not found: {schema} / {key}")
+
+    action = upsert_setting(data, {
+        "backend": BACKEND_GNOME,
+        "schema": schema,
+        "key": key,
+        "value": current_value
+    })
+
+    save_manifest(data)
+
+    print("MNEMOSYNE SAVE GNOME")
+    print("====================")
+    print(f"Schema:    {schema}")
+    print(f"Key:       {key}")
+    print(f"Value:     {current_value}")
+    print(f"Status:    {action}")
+    print("\nManifest saved successfully.")
+
+
+def remove_setting(backend, parts):
+    """Removes an entry from the manifest. The system stays unchanged."""
 
     data = load_manifest()
 
     remaining = [
         entry for entry in data["settings"]
-        if not (
-            isinstance(entry, dict)
-            and entry.get("file") == filename
-            and entry.get("group") == group
-            and entry.get("key") == key
-        )
+        if not entry_matches(entry, backend, parts)
     ]
 
     if len(remaining) == len(data["settings"]):
         raise ValueError(
-            f"Setting not found in manifest: "
-            f"{filename} / {group} / {key}"
+            f"Setting not found in manifest: {' / '.join(parts)}"
         )
 
     data["settings"] = remaining
@@ -344,32 +531,23 @@ def remove_setting(filename, group, key):
 
     print("MNEMOSYNE REMOVE")
     print("================")
-    print(f"File:      {filename}")
-    print(f"Group:     {group}")
-    print(f"Key:       {key}")
+
+    for label, value in zip(IDENTITY_FIELDS[backend], parts):
+        print(f"{label.capitalize() + ':':<11}{value}")
+
     print("\nRemoved from manifest.")
 
 
-def apply_setting(filename, group, key):
+def apply_setting(backend, parts):
     """Applies a saved value to the current session."""
 
     data = load_manifest()
 
-    setting = next(
-        (
-            entry for entry in data["settings"]
-            if isinstance(entry, dict)
-            and entry.get("file") == filename
-            and entry.get("group") == group
-            and entry.get("key") == key
-        ),
-        None
-    )
+    setting = find_setting(data, backend, parts)
 
     if setting is None:
         raise ValueError(
-            f"Setting not found in manifest: "
-            f"{filename} / {group} / {key}"
+            f"Setting not found in manifest: {' / '.join(parts)}"
         )
 
     apply_entry(setting)
@@ -378,7 +556,18 @@ def apply_setting(filename, group, key):
 def apply_entry(setting):
     """Validates a manifest entry and applies it."""
 
+    backend = get_backend(setting)
     config_path = validate_setting(setting)
+
+    require_backend_tools(backend)
+
+    if backend == BACKEND_GNOME:
+        apply_gnome_entry(setting)
+    else:
+        apply_kde_entry(setting, config_path)
+
+
+def apply_kde_entry(setting, config_path):
     filename = setting["file"]
     group = setting["group"]
     key = setting["key"]
@@ -419,19 +608,97 @@ def apply_entry(setting):
             f"{setting['value']}, got: {current_value}"
         )
 
-    print("MNEMOSYNE APPLY")
-    print("================")
+    print("MNEMOSYNE APPLY KDE")
+    print("===================")
     print(f"File:        {filename}")
     print(f"Group:       {group}")
     print(f"Key:         {key}")
     print(f"Applied:     {current_value}")
     print("\nApply successful!")
 
+
+def apply_gnome_entry(setting):
+    schema = setting["schema"]
+    key = setting["key"]
+
+    value = setting.get("value")
+
+    if not isinstance(value, str) or not value:
+        raise ValueError("Invalid or missing setting value.")
+
+    # GVariant text never starts with "--"; this also keeps the value
+    # from being read as a gsettings option.
+    if value.startswith("--") or "\0" in value:
+        raise ValueError("Unsafe setting value.")
+
+    # Values like -0.5 work as they are; gsettings does not accept "--".
+    result = subprocess.run(
+        ["gsettings", "set", schema, key, value],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "LC_ALL": "C"}
+    )
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"gsettings set failed: {result.stderr.strip() or 'unknown error'}"
+        )
+
+    current_value = read_gsettings_value(schema, key)
+
+    if current_value != value:
+        raise RuntimeError(
+            f"Apply failed! Expected: {value}, got: {current_value}"
+        )
+
+    print("MNEMOSYNE APPLY GNOME")
+    print("=====================")
+    print(f"Schema:      {schema}")
+    print(f"Key:         {key}")
+    print(f"Applied:     {current_value}")
+    print("\nApply successful!")
+
+
+def get_current_state(setting):
+    """Validates a manifest entry and reads its current value.
+
+    Returns (location, state, current). The state is one of:
+      "ok"                 – current holds the current value
+      "key_missing"        – key (or GSettings schema) does not exist
+      "file_missing"       – KDE config file does not exist
+      "backend_unavailable" – current holds the name of the missing tool
+    """
+
+    backend = get_backend(setting)
+    path = validate_setting(setting)
+
+    location = path if backend == BACKEND_KDE else setting["schema"]
+
+    tool = missing_tool(backend)
+    if tool:
+        return location, "backend_unavailable", tool
+
+    if backend == BACKEND_KDE:
+        if not path.is_file():
+            return location, "file_missing", None
+
+        current = read_current_value(path, setting["group"], setting["key"])
+    else:
+        current = read_gsettings_value(setting["schema"], setting["key"])
+
+    if current is None:
+        return location, "key_missing", None
+
+    return location, "ok", current
+
+
 def apply_all(dry_run=False):
     """Applies all permanently saved settings.
 
     With dry_run=True nothing is written; MNEMOSYNE only reports
-    what apply-all would change."""
+    what apply-all would change.
+
+    Entries whose backend is not installed on this system are skipped."""
 
     data = load_manifest()
     settings = data["settings"]
@@ -439,6 +706,7 @@ def apply_all(dry_run=False):
     total = len(settings)
     successful = 0
     failed = 0
+    skipped = 0
     would_change = 0
     unchanged = 0
 
@@ -453,19 +721,27 @@ def apply_all(dry_run=False):
     print(f"Saved settings: {total}\n")
 
     for index, setting in enumerate(settings, start=1):
-        entry = setting if isinstance(setting, dict) else {}
-
-        print(
-            f"[{index}/{total}] {entry.get('file', '?')} / "
-            f"{entry.get('group', '?')} / {entry.get('key', '?')}"
-        )
+        print(f"[{index}/{total}] {describe_setting(setting)}")
 
         try:
             if dry_run:
-                path, state, current = get_current_state(setting)
+                location, state, current = get_current_state(setting)
+
+                if state == "backend_unavailable":
+                    skipped += 1
+                    print(
+                        f"Status: SKIPPED – {current} not found "
+                        f"(needed for {get_backend(setting)} settings).\n"
+                    )
+                    continue
 
                 if state == "file_missing":
-                    raise FileNotFoundError(f"Config file is missing: {path}")
+                    raise FileNotFoundError(
+                        f"Config file is missing: {location}"
+                    )
+
+                if state == "key_missing" and get_backend(setting) == BACKEND_GNOME:
+                    raise ValueError("GSettings schema or key not found.")
 
                 if state == "ok" and current == setting.get("value"):
                     unchanged += 1
@@ -479,6 +755,10 @@ def apply_all(dry_run=False):
                 apply_entry(setting)
                 successful += 1
                 print("Status: OK\n")
+
+        except BackendUnavailableError as error:
+            skipped += 1
+            print(f"Status: SKIPPED – {error}\n")
 
         except (
             OSError,
@@ -495,19 +775,23 @@ def apply_all(dry_run=False):
         print(f"{total} settings checked (dry run).")
         print(f"{would_change} would change.")
         print(f"{unchanged} already up to date.")
-        print(f"{failed} failed.")
     else:
         print("===================")
         print(f"{total} settings processed.")
         print(f"{successful} successful.")
-        print(f"{failed} failed.")
+
+    print(f"{failed} failed.")
+
+    if skipped:
+        print(f"{skipped} skipped (backend not installed).")
 
     return failed
+
 
 def setting_matches(setting, search):
     """Checks whether a setting matches the search term (case-insensitive).
 
-    Searches in the file name, group and key."""
+    Searches in the file name, group, schema and key."""
 
     if not search:
         return True
@@ -516,27 +800,21 @@ def setting_matches(setting, search):
 
     return any(
         needle in str(setting.get(field, "")).casefold()
-        for field in ("file", "group", "key")
+        for field in ("file", "group", "schema", "key")
     )
 
 
-def get_current_state(setting):
-    """Validates a manifest entry and reads its current KDE value.
+def format_current(backend, state, current):
+    if state == "backend_unavailable":
+        return f"Not available ({current} not found)"
 
-    Returns (path, state, current) with state being one of:
-    "ok", "key_missing" or "file_missing"."""
+    if state == "file_missing":
+        return "File is missing!"
 
-    path = validate_setting(setting)
+    if state == "key_missing":
+        return "Schema or key not found!" if backend == BACKEND_GNOME else "Key is missing!"
 
-    if not path.is_file():
-        return path, "file_missing", None
-
-    current = read_current_value(path, setting["group"], setting["key"])
-
-    if current is None:
-        return path, "key_missing", None
-
-    return path, "ok", current
+    return current
 
 
 def list_settings(search=None, changed_only=False):
@@ -549,13 +827,18 @@ def list_settings(search=None, changed_only=False):
         if not setting_matches(setting, search):
             continue
 
-        path, state, current = get_current_state(setting)
-        changed = state != "ok" or current != setting["value"]
+        location, state, current = get_current_state(setting)
+
+        # Entries that cannot be checked here are not "changed".
+        changed = (
+            state in ("file_missing", "key_missing")
+            or (state == "ok" and current != setting["value"])
+        )
 
         if changed_only and not changed:
             continue
 
-        rows.append((index, setting, path, state, current))
+        rows.append((index, setting, location, state, current))
 
     print("MNEMOSYNE Linux Environment Management System")
     print("=============================================")
@@ -582,26 +865,28 @@ def list_settings(search=None, changed_only=False):
             print(f"No settings found for: {search}")
         return
 
-    for index, setting, path, state, current in rows:
+    for index, setting, location, state, current in rows:
+        backend = get_backend(setting)
+
         print(f"--- Setting {index} ---")
-        print(f"File:        {path}")
-        print(f"Group:       {setting['group']}")
-        print(f"Key:         {setting['key']}")
-        print(f"Type:        {setting['type']}")
-        print(f"Saved:       {setting['value']}")
+        print(f"Backend:     {backend}")
 
-        if state == "file_missing":
-            print("Current:     File is missing!")
-        elif state == "key_missing":
-            print("Current:     Key is missing!")
+        if backend == BACKEND_GNOME:
+            print(f"Schema:      {setting['schema']}")
+            print(f"Key:         {setting['key']}")
         else:
-            print(f"Current:     {current}")
+            print(f"File:        {location}")
+            print(f"Group:       {setting['group']}")
+            print(f"Key:         {setting['key']}")
+            print(f"Type:        {setting['type']}")
 
+        print(f"Saved:       {setting['value']}")
+        print(f"Current:     {format_current(backend, state, current)}")
         print()
 
 
 def update_settings(search=None, update_all=False):
-    """Re-reads the current KDE values of saved settings into the manifest."""
+    """Re-reads the current values of saved settings into the manifest."""
 
     if search and update_all:
         raise ValueError("Use either a search term or --all, not both.")
@@ -630,17 +915,15 @@ def update_settings(search=None, update_all=False):
     print(f"Settings to check: {len(targets)}\n")
 
     for setting in targets:
-        label = f"{setting['file']} / {setting['group']} / {setting['key']}"
+        label = describe_setting(setting)
+        backend = get_backend(setting)
 
-        path, state, current = get_current_state(setting)
+        location, state, current = get_current_state(setting)
 
-        if state == "file_missing":
+        if state != "ok":
             skipped += 1
-            print(f"{label}\n  Skipped: config file is missing.\n")
-
-        elif state == "key_missing":
-            skipped += 1
-            print(f"{label}\n  Skipped: key is missing.\n")
+            reason = format_current(backend, state, current)
+            print(f"{label}\n  Skipped: {reason[0].lower() + reason[1:]}\n")
 
         elif current == setting["value"]:
             unchanged += 1
@@ -685,15 +968,12 @@ def select_setting(search):
     print(f"{len(matches)} settings match '{search}':\n")
 
     for number, setting in enumerate(matches, start=1):
-        print(
-            f"  [{number}] {setting.get('file')} / "
-            f"{setting.get('group')} / {setting.get('key')}"
-        )
+        print(f"  [{number}] {describe_setting(setting)}")
 
     if not sys.stdin.isatty():
         raise ValueError(
             "Search is ambiguous. Use a more specific term "
-            "or give file, group and key."
+            "or give the full identifier."
         )
 
     try:
@@ -712,20 +992,24 @@ def select_setting(search):
 
 
 def resolve_target(parts):
-    """Turns command arguments into (file, group, key).
+    """Turns command arguments into (backend, identifying values).
 
-    Accepts either file, group and key (exact) or a single search term."""
-
-    if len(parts) == 3:
-        return tuple(parts)
+    Accepts one search term, SCHEMA KEY (GNOME) or FILE GROUP KEY (KDE)."""
 
     if len(parts) == 1:
         setting = select_setting(parts[0])
-        return setting.get("file"), setting.get("group"), setting.get("key")
+        return get_backend(setting), entry_identity(setting)
+
+    if len(parts) == 2:
+        return BACKEND_GNOME, tuple(parts)
+
+    if len(parts) == 3:
+        return BACKEND_KDE, tuple(parts)
 
     raise ValueError(
-        "Use either one search term or exactly three values: file group key."
+        "Use one search term, SCHEMA KEY (GNOME) or FILE GROUP KEY (KDE)."
     )
+
 
 def build_autostart_entry():
     """Builds the content of the autostart file for apply-all."""
@@ -800,7 +1084,7 @@ def main():
         "search",
         nargs="?",
         default=None,
-        help="Only show settings whose file, group or key contains this text"
+        help="Only show settings whose file, group, schema or key contains this text"
     )
 
     list_parser.add_argument(
@@ -817,7 +1101,7 @@ def main():
     apply_parser.add_argument(
         "target",
         nargs="+",
-        help="Either FILE GROUP KEY, or a single search term"
+        help="A search term, SCHEMA KEY (GNOME) or FILE GROUP KEY (KDE)"
     )
 
     remove_parser = subparsers.add_parser(
@@ -828,7 +1112,7 @@ def main():
     remove_parser.add_argument(
         "target",
         nargs="+",
-        help="Either FILE GROUP KEY, or a single search term"
+        help="A search term, SCHEMA KEY (GNOME) or FILE GROUP KEY (KDE)"
     )
 
     apply_all_parser = subparsers.add_parser(
@@ -844,14 +1128,14 @@ def main():
 
     update_parser = subparsers.add_parser(
         "update",
-        help="Update saved values from the current KDE configuration"
+        help="Update saved values from the current system configuration"
     )
 
     update_parser.add_argument(
         "search",
         nargs="?",
         default=None,
-        help="Only update settings whose file, group or key contains this text"
+        help="Only update settings whose file, group, schema or key contains this text"
     )
 
     update_parser.add_argument(
@@ -865,12 +1149,13 @@ def main():
         help="Save a current setting permanently"
     )
 
-    save_parser.add_argument("file")
-    save_parser.add_argument("group")
-    save_parser.add_argument("key")
     save_parser.add_argument(
-        "type",
-        choices=sorted(ALLOWED_TYPES)
+        "target",
+        nargs="+",
+        help=(
+            "SCHEMA KEY for GNOME, or FILE GROUP KEY TYPE for KDE "
+            f"(types: {', '.join(sorted(ALLOWED_TYPES))})"
+        )
     )
 
     autostart_parser = subparsers.add_parser(
@@ -887,12 +1172,14 @@ def main():
 
     try:
         if args.command == "save":
-            save_setting(
-                args.file,
-                args.group,
-                args.key,
-                args.type
-            )
+            if len(args.target) == 2:
+                save_gnome_setting(*args.target)
+            elif len(args.target) == 4:
+                save_setting(*args.target)
+            else:
+                raise ValueError(
+                    "Use SCHEMA KEY (GNOME) or FILE GROUP KEY TYPE (KDE)."
+                )
 
         elif args.command == "apply":
             apply_setting(*resolve_target(args.target))
@@ -921,7 +1208,8 @@ def main():
         ValueError,
         KeyError,
         json.JSONDecodeError,
-        subprocess.CalledProcessError
+        subprocess.CalledProcessError,
+        RuntimeError
     ) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)
