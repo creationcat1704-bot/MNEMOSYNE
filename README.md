@@ -3,7 +3,7 @@
 
 
 [![Version](https://img.shields.io/badge/Version-v0.6.0--1--alpha-red)]()
-[![Engine](https://img.shields.io/badge/Python-3.15.2-green)]()
+[![Engine](https://img.shields.io/badge/Python-3.15.5-green)]()
 [![Platform](https://img.shields.io/badge/Platform-Linux-informational)]()
 
 A cross-distribution Linux environment management system designed to capture, preserve, restore and migrate system configurations and user environments.
