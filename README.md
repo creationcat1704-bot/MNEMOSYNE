@@ -2,29 +2,33 @@
 **Linux Environment Management System**
 
 
-[![Version](https://img.shields.io/badge/Version-v0.6.0--1--alpha-red)]()
-[![Engine](https://img.shields.io/badge/Python-3.15.5-green)]()
+[![Version](https://img.shields.io/badge/Version-v1.0.0--2--alpha-red)]()
+[![Engine](https://img.shields.io/badge/Python-3.15.2-green)]()
 [![Platform](https://img.shields.io/badge/Platform-Linux-informational)]()
 
 A cross-distribution Linux environment management system designed to capture, preserve, restore and migrate system configurations and user environments.
-as for now this is the Idea of it at least... currently MNEMOSYNE is still just a KDE-persistence engine. But i'm working on it!
+as for now this is the Idea of it at least... currently MNEMOSYNE manages settings of KDE Plasma and GNOME. But i'm working on it!
 
 ## Features
 
 - **Selective persistence** – Save only the settings you actually need.
-- **Save** – Store individual KDE configuration values.
-- **Apply** – Restore a specific saved setting (by file, group and key, or by search term).
+- **Multiple backends** – KDE (KConfig files) and GNOME (GSettings / dconf) in one manifest.
+- **Save** – Store individual KDE or GNOME settings.
+- **Apply** – Restore a specific saved setting (by its identifier, or by search term).
 - **Apply-all** – Restore all saved settings. Use `--dry-run` to preview the changes first.
-- **Update** – Refresh saved values from your current KDE configuration.
+- **Update** – Refresh saved values from your current configuration.
 - **List** – Display stored settings, optionally filtered by a search term or by changed values only.
-- **Remove** – Delete a saved setting from the manifest (by file, group and key, or by search term).
+- **Remove** – Delete a saved setting from the manifest (by its identifier, or by search term).
 - **Atomic manifest writes** – Protect the manifest during updates.
-- **Path validation** – Restrict configuration access to the user's KDE configuration directory.
+- **Path validation** – Restrict KDE configuration access to the user's KDE configuration directory and validate GNOME schema and key names.
+- **Backend-aware apply-all** – Entries of a backend that is not installed on the current system are skipped instead of failing.
 
 ## Notes
 At first time use, there will be a installation setup for short command. Instead of: `python3 MLEMS.py` you can just use: `MLEMS`
 
 ## Supported value types
+
+### KDE
 
 | Type | Description |
 |---|---|
@@ -33,12 +37,18 @@ At first time use, there will be a installation setup for short command. Instead
 | `double` | Decimal values |
 | `bool` | Boolean values |
 
+### GNOME
+
+GNOME values are stored exactly as `gsettings` prints them (GVariant text format), so every GSettings type works, for example `'prefer-dark'`, `true`, `-0.5` or `['a', 'b']`. No type has to be specified.
+
 ## Requirements
 
 - Linux
-- KDE Plasma
 - Python 3
-- KDE configuration utilities (`kreadconfig6` and `kwriteconfig6`)
+- For KDE settings: KDE Plasma with the configuration utilities `kreadconfig6` and `kwriteconfig6`
+- For GNOME settings: `gsettings` (part of GLib, usually installed with GNOME)
+
+You only need the tools of the backend(s) you actually use.
 
 ## Usage
 
@@ -50,14 +60,25 @@ python3 MLEMS.py --help
 
 ### Save a setting:
 
+KDE: `FILE GROUP KEY TYPE`
+
 ```
 python3 MLEMS.py save kwinrc Xwayland Scale double
 ```
+
+GNOME: `SCHEMA KEY`
+
+```
+python3 MLEMS.py save org.gnome.desktop.interface color-scheme
+```
+
+For relocatable GNOME schemas append the path: `SCHEMA:/path/to/instance/`.
 
 ### Apply a saved setting:
 
 ```
 python3 MLEMS.py apply kwinrc Xwayland Scale
+python3 MLEMS.py apply org.gnome.desktop.interface color-scheme
 ```
 
 Or just use a search term. A single match is applied directly; with several matches you can choose one in the terminal:
@@ -66,10 +87,11 @@ Or just use a search term. A single match is applied directly; with several matc
 python3 MLEMS.py apply scale
 ```
 
-### Remove a saved setting (your KDE configuration stays unchanged):
+### Remove a saved setting (your system configuration stays unchanged):
 
 ```
 python3 MLEMS.py remove kwinrc Xwayland Scale
+python3 MLEMS.py remove org.gnome.desktop.interface color-scheme
 python3 MLEMS.py remove scale
 ```
 
@@ -85,7 +107,7 @@ python3 MLEMS.py apply-all
 python3 MLEMS.py apply-all --dry-run
 ```
 
-### Update saved values from your current KDE configuration:
+### Update saved values from your current configuration:
 
 ```
 python3 MLEMS.py update kwinrc
@@ -106,7 +128,7 @@ python3 MLEMS.py autostart disable
 python3 MLEMS.py list
 ```
 
-### Search saved settings (matches file, group or key, case-insensitive):
+### Search saved settings (matches file, group, schema or key, case-insensitive):
 
 ```
 python3 MLEMS.py list kwinrc
@@ -119,6 +141,22 @@ python3 MLEMS.py list scale
 python3 MLEMS.py list --changed
 python3 MLEMS.py list --changed kwinrc
 ```
+
+## Manifest format
+
+KDE entries (no `backend` field needed):
+
+```json
+{ "file": "kwinrc", "group": "Xwayland", "key": "Scale", "type": "double", "value": "1.5" }
+```
+
+GNOME entries:
+
+```json
+{ "backend": "gnome", "schema": "org.gnome.desktop.interface", "key": "color-scheme", "value": "'prefer-dark'" }
+```
+
+A manifest can contain KDE and GNOME entries at the same time.
 
 ## Project structure
 
@@ -137,11 +175,11 @@ MNEMOSYNE/
 
 ## Versioning
 
-Current release: **MNEMOSYNE v0.6.0-1 | Alpha**
+Current release: **MNEMOSYNE v1.0.0-2 | Alpha**
 
-Engine identifier: `0.6.0`
+Engine identifier: `1.0.0`
 
-Manifest schema version: `1`
+Manifest schema version: `2`
 
 Development Stage: `Alpha`
 
