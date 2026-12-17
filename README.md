@@ -2,7 +2,7 @@
 **Linux Environment Management System**
 
 
-[![Version](https://img.shields.io/badge/Version-v1.0.0--2--alpha-red)]()
+[![Version](https://img.shields.io/badge/Version-v1.1.0--2--alpha-red)]()
 [![Engine](https://img.shields.io/badge/Python-3.15.2-green)]()
 [![Platform](https://img.shields.io/badge/Platform-Linux-informational)]()
 
@@ -177,7 +177,7 @@ MNEMOSYNE/
 
 Current release: **MNEMOSYNE v1.0.0-2 | Alpha**
 
-Engine identifier: `1.0.0`
+Engine identifier: `1.1.0`
 
 Manifest schema version: `2`
 
