@@ -2,7 +2,7 @@
 **Linux Environment Management System**
 
 
-[![Version](https://img.shields.io/badge/Version-v1.1.0--2--alpha-red)]()
+[![Version](https://img.shields.io/badge/Version-v1.2.0--2--open_beta-blue)]()
 [![Engine](https://img.shields.io/badge/Python-3.15.2-green)]()
 [![Platform](https://img.shields.io/badge/Platform-Linux-informational)]()
 
@@ -124,12 +124,54 @@ python3 MLEMS.py update kwinrc
 python3 MLEMS.py update --all
 ```
 
+### Use manifest profiles:
+
+The existing `manifest.json` remains the `default` profile. Named profiles use
+separate manifests in `~/.local/state/MLEMS/profiles/` and are created when
+their first setting is saved.
+
+```
+python3 MLEMS.py --profile work save kwinrc Xwayland Scale double
+python3 MLEMS.py --profile work apply-all
+python3 MLEMS.py apply-all --profile work
+python3 MLEMS.py profiles
+```
+
+`--profile` can appear before or after a command. Autostart created while a
+profile is selected also uses that profile.
+
+### Machine-readable JSON output:
+
+Use `--json` before or after a command:
+
+```
+python3 MLEMS.py --json --profile work list
+python3 MLEMS.py apply-all --json --profile work
+```
+
+JSON responses contain `ok`, `command`, `profile`, `manifest`, `exit_code` and
+`output`. Errors are written as JSON to stderr with an `error` object.
+
 ### Run `apply-all` automatically at login:
 
 ```
 python3 MLEMS.py autostart enable
 python3 MLEMS.py autostart status
 python3 MLEMS.py autostart disable
+```
+
+For a Plasma systemd user service ordered after `plasma-workspace.target`:
+
+```
+python3 MLEMS.py autostart enable --method systemd
+python3 MLEMS.py autostart status --method systemd
+python3 MLEMS.py autostart disable --method systemd
+```
+
+Service output is available in the user journal:
+
+```
+journalctl --user -u mnemosyne.service
 ```
 
 ### Display all saved settings:
@@ -201,13 +243,13 @@ MNEMOSYNE/
 
 ## Versioning
 
-Current release: **MNEMOSYNE v1.0.0-2 | Alpha**
+Current release: **MNEMOSYNE v1.2.0-2 | Open Beta**
 
-Engine identifier: `1.1.0`
+Engine identifier: `1.2.0`
 
 Manifest schema version: `2`
 
-Development Stage: `Alpha`
+Development Stage: `Open Beta`
 
 ## License
 

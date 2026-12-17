@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 
 # ==========================================
-#         MNEMOSYNE v1.0.0-2 Alpha
+#         MNEMOSYNE v1.2.0-2 Open Beta
 #   - Linux Environment Management System -
 #                 By Cat
 # ==========================================
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import re
@@ -24,6 +26,7 @@ from pathlib import Path
 
 COMMAND_DIR = Path.home() / ".local" / "bin"
 COMMAND_LINK = COMMAND_DIR / "MLEMS"
+JSON_OUTPUT = "--json" in sys.argv
 
 INSTALL_DIR = Path.home() / ".local" / "state" / "MLEMS"
 INSTALL_MARKER = INSTALL_DIR / "install.json"
@@ -105,20 +108,57 @@ def ensure_installation():
     if installation_is_valid():
         return
 
-    print("MLEMS: Installation required.")
-    print("Setting up MLEMS CLI...")
+    if not JSON_OUTPUT:
+        print("MLEMS: Installation required.")
+        print("Setting up MLEMS CLI...")
 
     try:
         install_cli()
-        print("MLEMS installation completed successfully.")
+        if not JSON_OUTPUT:
+            print("MLEMS installation completed successfully.")
 
-        if str(COMMAND_DIR) not in os.environ.get("PATH", "").split(os.pathsep):
-            print("WARNING: ~/.local/bin is not in PATH.")
-            print('Add: export PATH="$HOME/.local/bin:$PATH"')
+            if str(COMMAND_DIR) not in os.environ.get("PATH", "").split(os.pathsep):
+                print("WARNING: ~/.local/bin is not in PATH.")
+                print('Add: export PATH="$HOME/.local/bin:$PATH"')
 
     except OSError as error:
-        print(f"Installation failed: {error}", file=sys.stderr)
-        print("You can still use MLEMS with: python3 MLEMS.py")
+        if JSON_OUTPUT:
+            emit_json_error("installation_failed", str(error))
+        else:
+            print(f"Installation failed: {error}", file=sys.stderr)
+            print("You can still use MLEMS with: python3 MLEMS.py")
+        raise
+
+# ==========================================
+# MACHINE-READABLE OUTPUT
+# ==========================================
+
+
+def emit_json(payload, stream=None):
+    """Writes one deterministic JSON object followed by a newline."""
+
+    if stream is None:
+        stream = sys.stdout
+    json.dump(payload, stream, ensure_ascii=False, indent=2)
+    stream.write("\n")
+
+
+def emit_json_error(error_type, message, command=None, profile=None, manifest=None):
+    emit_json(
+        {
+            "ok": False,
+            "command": command,
+            "profile": profile,
+            "manifest": manifest,
+            "exit_code": 1,
+            "error": {
+                "type": error_type,
+                "message": message,
+            },
+        },
+        stream=sys.stderr,
+    )
+
 
 # ==========================================
 # VERSION INFORMATION
@@ -126,19 +166,28 @@ def ensure_installation():
 
 PROJECT_NAME = "M-L.E.M.S."
 PROJECT_DESCRIPTION = "MNEMOSYNE | Linux Environment Management System"
-PROJECT_VERSION = "1.0.0"
-PROJECT_STAGE = "Alpha"
+PROJECT_VERSION = "1.2.0"
+PROJECT_STAGE = "Open Beta"
 MANIFEST_VERSION = 2
+DEFAULT_PROFILE = "default"
+PROFILE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 VERSION_STRING = (
     f"{PROJECT_NAME} v{PROJECT_VERSION}-{MANIFEST_VERSION} {PROJECT_STAGE} | {PROJECT_DESCRIPTION} |"
 )
 
 ENGINE_DIR = Path(__file__).resolve().parent
-MANIFEST = ENGINE_DIR / "manifest.json"
+DEFAULT_MANIFEST = ENGINE_DIR / "manifest.json"
+PROFILE_DIR = INSTALL_DIR / "profiles"
+ACTIVE_PROFILE = DEFAULT_PROFILE
+MANIFEST = DEFAULT_MANIFEST
 KDE_CONFIG = Path.home() / ".config"
 AUTOSTART_FILE = KDE_CONFIG / "autostart" / "mnemosyne.desktop"
 AUTOSTART_LOG = Path.home() / "mnemosyne.log"
+SYSTEMD_USER_DIR = KDE_CONFIG / "systemd" / "user"
+SYSTEMD_USER_UNIT = SYSTEMD_USER_DIR / "mnemosyne.service"
+SYSTEMD_USER_UNIT_NAME = "mnemosyne.service"
+SYSTEMD_USER_UNIT_MARKER = "# Managed by MNEMOSYNE"
 
 # MNEMOSYNE supports any KDE KConfig file inside ~/.config.
 # resolve_config_file() safely restricts paths to this directory.
@@ -156,6 +205,8 @@ MISSING_KEY = "__MNEMOSYNE_MISSING_KEY__"
 
 def load_manifest():
     if not MANIFEST.is_file():
+        if ACTIVE_PROFILE != DEFAULT_PROFILE:
+            return {"version": MANIFEST_VERSION, "settings": []}
         raise FileNotFoundError(f"Manifest not found: {MANIFEST}")
 
     with MANIFEST.open("r", encoding="utf-8") as file:
@@ -168,6 +219,47 @@ def load_manifest():
         raise ValueError("'settings' must be a list.")
 
     return data
+
+
+def set_active_profile(profile):
+    """Selects the manifest used by all commands in this process."""
+
+    if not isinstance(profile, str) or not PROFILE_NAME_PATTERN.fullmatch(profile):
+        raise ValueError(
+            "Invalid profile name. Use 1-64 letters, numbers, '_' or '-', "
+            "starting with a letter or number."
+        )
+
+    global ACTIVE_PROFILE, MANIFEST
+    ACTIVE_PROFILE = profile
+    MANIFEST = (
+        DEFAULT_MANIFEST
+        if profile == DEFAULT_PROFILE
+        else PROFILE_DIR / f"{profile}.json"
+    )
+
+
+def available_profiles():
+    """Returns saved profile names, always including the default profile."""
+
+    profiles = [DEFAULT_PROFILE]
+    if PROFILE_DIR.is_dir():
+        profiles.extend(
+            path.stem
+            for path in PROFILE_DIR.glob("*.json")
+            if path.is_file()
+            and PROFILE_NAME_PATTERN.fullmatch(path.stem)
+            and path.stem != DEFAULT_PROFILE
+        )
+    return sorted(set(profiles), key=str.casefold)
+
+
+def list_profiles():
+    print("Available profiles:")
+    for profile in available_profiles():
+        marker = "*" if profile == ACTIVE_PROFILE else " "
+        print(f"{marker} {profile}")
+    print("Profiles are created when their first setting is saved.")
 
 
 def resolve_config_file(filename, require_exists=False):
@@ -282,15 +374,35 @@ def entry_identity(setting):
 def get_completion_candidates(words):
     """Returns shell completion candidates for the current command line."""
 
+    words = list(words)
+    set_active_profile(DEFAULT_PROFILE)
+
+    if "--profile" in words:
+        profile_index = words.index("--profile")
+        if profile_index == len(words) - 1:
+            return []
+        if profile_index + 1 == len(words) - 1:
+            prefix = words[-1].casefold()
+            return [
+                profile for profile in available_profiles()
+                if profile.casefold().startswith(prefix)
+            ]
+        set_active_profile(words[profile_index + 1])
+        del words[profile_index:profile_index + 2]
+
     commands = [
         "list", "apply", "apply-all", "update", "save", "save-group",
-        "remove", "autostart"
+        "remove", "autostart", "profiles"
     ]
     if not words:
-        return commands
+        return [*commands, "--profile", "--json"]
     if len(words) == 1:
         prefix = words[0].casefold()
-        return [command for command in commands if command.startswith(prefix)]
+        candidates = [*commands, "--profile", "--json"]
+        return [
+            candidate for candidate in candidates
+            if candidate.startswith(prefix)
+        ]
 
     command = words[0]
     previous = words[1:-1]
@@ -333,13 +445,30 @@ def get_completion_candidates(words):
             add_values(settings, field)
 
     options = {
-        "list": ["--changed"],
-        "apply-all": ["--dry-run"],
-        "update": ["--all"],
+        "list": ["--changed", "--profile", "--json"],
+        "apply": ["--profile", "--json"],
+        "apply-all": ["--dry-run", "--profile", "--json"],
+        "update": ["--all", "--profile", "--json"],
+        "save": ["--profile", "--json"],
+        "save-group": ["--profile", "--json"],
+        "remove": ["--profile", "--json"],
+        "profiles": ["--profile", "--json"],
     }
 
     if command not in commands:
         candidates = []
+    elif command == "autostart":
+        if previous and previous[-1] == "--method":
+            candidates.extend(["desktop", "systemd"])
+        elif previous and previous[-1] in ("enable", "disable", "status"):
+            if prefix.startswith("-"):
+                candidates.extend(["--method", "--profile"])
+        elif previous and previous[-1] in ("desktop", "systemd"):
+            candidates.extend(["enable", "disable", "status"])
+        else:
+            candidates.extend([
+                "enable", "disable", "status", "--method", "--profile"
+            ])
     elif prefix.startswith("-") or (not prefix and command in options):
         candidates.extend(options.get(command, []))
     elif command in ("apply", "remove"):
@@ -408,9 +537,6 @@ def get_completion_candidates(words):
                  if setting.get("file") == filename],
                 "group"
             )
-    elif command == "autostart" and not previous:
-        candidates.extend(["enable", "disable", "status"])
-
     prefix = prefix.casefold()
     return [
         candidate for candidate in candidates
@@ -515,6 +641,7 @@ def read_gsettings_value(schema, key):
 def save_manifest(data):
     """Writes the manifest atomically."""
 
+    MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary_path = tempfile.mkstemp(
         prefix="manifest-",
         suffix=".tmp",
@@ -1254,12 +1381,20 @@ def resolve_target(parts):
     )
 
 
+def build_apply_all_command():
+    command = [sys.executable, str(Path(__file__).resolve())]
+    if ACTIVE_PROFILE != DEFAULT_PROFILE:
+        command.extend(["--profile", ACTIVE_PROFILE])
+    command.append("apply-all")
+    return command
+
+
 def build_autostart_entry():
     """Builds the content of the autostart file for apply-all."""
 
-    script = Path(__file__).resolve()
     command = (
-        f"{shlex.quote(sys.executable)} {shlex.quote(str(script))} apply-all "
+        " ".join(shlex.quote(argument) for argument in build_apply_all_command())
+        + " "
         f"> {shlex.quote(str(AUTOSTART_LOG))} 2>&1"
     )
 
@@ -1276,8 +1411,116 @@ def build_autostart_entry():
     )
 
 
-def manage_autostart(action):
+def systemd_quote_argument(value):
+    """Quotes one argument for a systemd unit's ExecStart directive."""
+
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    escaped = escaped.replace("%", "%%")
+    return f'"{escaped}"'
+
+
+def build_systemd_user_service():
+    """Builds a Plasma user service that applies the manifest at login."""
+
+    command = " ".join(
+        systemd_quote_argument(argument)
+        for argument in build_apply_all_command()
+    )
+
+    return (
+        f"{SYSTEMD_USER_UNIT_MARKER}\n"
+        "[Unit]\n"
+        "Description=MNEMOSYNE apply-all\n"
+        "After=plasma-workspace.target\n"
+        "\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"ExecStart={command}\n"
+        "\n"
+        "[Install]\n"
+        "WantedBy=plasma-workspace.target\n"
+    )
+
+
+def systemd_user_command(*arguments, check=True, capture_output=False):
+    return subprocess.run(
+        ["systemctl", "--user", *arguments],
+        check=check,
+        capture_output=capture_output,
+        text=True,
+    )
+
+
+def manage_systemd_autostart(action):
+    """Enables or disables apply-all through a Plasma user service."""
+
+    if SYSTEMD_USER_UNIT.is_symlink():
+        raise ValueError(
+            f"Refusing to manage a symlink: {SYSTEMD_USER_UNIT}"
+        )
+
+    unit_exists = SYSTEMD_USER_UNIT.is_file()
+    if unit_exists:
+        current_unit = SYSTEMD_USER_UNIT.read_text(encoding="utf-8")
+        if not current_unit.startswith(f"{SYSTEMD_USER_UNIT_MARKER}\n"):
+            raise FileExistsError(
+                f"Refusing to overwrite an unmanaged unit: {SYSTEMD_USER_UNIT}"
+            )
+
+    if action == "enable":
+        SYSTEMD_USER_DIR.mkdir(parents=True, exist_ok=True)
+        SYSTEMD_USER_UNIT.write_text(
+            build_systemd_user_service(), encoding="utf-8"
+        )
+        systemd_user_command("daemon-reload")
+        systemd_user_command("enable", SYSTEMD_USER_UNIT_NAME)
+        print(f"Autostart enabled: {SYSTEMD_USER_UNIT}")
+        print(f"View logs with: journalctl --user -u {SYSTEMD_USER_UNIT_NAME}")
+        return
+
+    if not unit_exists:
+        if action == "disable":
+            print("Autostart was not active.")
+        else:
+            print("Autostart (systemd): inactive")
+        return
+
+    result = systemd_user_command(
+        "is-enabled", SYSTEMD_USER_UNIT_NAME,
+        check=False, capture_output=True
+    )
+    if result.returncode not in (0, 1):
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"systemctl --user failed: {detail}")
+
+    if action == "disable":
+        was_enabled = result.returncode == 0
+        if was_enabled:
+            systemd_user_command("disable", SYSTEMD_USER_UNIT_NAME)
+        SYSTEMD_USER_UNIT.unlink()
+        systemd_user_command("daemon-reload")
+        if was_enabled or unit_exists:
+            print("Autostart disabled.")
+        else:
+            print("Autostart was not active.")
+        return
+
+    if result.returncode == 0:
+        print("Autostart (systemd): enabled")
+    else:
+        print("Autostart (systemd): inactive")
+
+    if SYSTEMD_USER_UNIT.read_text(encoding="utf-8") != build_systemd_user_service():
+        print("Autostart: service file is outdated or modified.")
+        print("Run 'autostart enable --method systemd' to recreate it.")
+
+
+def manage_autostart(action, method="desktop"):
     """Enables or disables apply-all at login."""
+
+    if method == "systemd":
+        manage_systemd_autostart(action)
+        return
 
     if action == "enable":
         AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -1322,6 +1565,16 @@ def main():
         "--version",
         action="version",
         version=VERSION_STRING
+    )
+    parser.add_argument(
+        "--profile",
+        default=DEFAULT_PROFILE,
+        help="Select a manifest profile (default: default)"
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Write machine-readable JSON output"
     )
 
 
@@ -1427,44 +1680,98 @@ def main():
         "action",
         choices=["enable", "disable", "status"]
     )
+    autostart_parser.add_argument(
+        "--method",
+        choices=["desktop", "systemd"],
+        default="desktop",
+        help="Autostart mechanism (default: desktop entry)"
+    )
+
+    profiles_parser = subparsers.add_parser(
+        "profiles",
+        help="List available manifest profiles"
+    )
+
+    for command_parser in (
+        list_parser, apply_parser, remove_parser, apply_all_parser,
+        update_parser, save_parser, save_group_parser, autostart_parser,
+        profiles_parser
+    ):
+        command_parser.add_argument(
+            "--profile",
+            default=argparse.SUPPRESS,
+            help="Select a manifest profile"
+        )
+        command_parser.add_argument(
+            "--json",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="Write machine-readable JSON output"
+        )
 
     args = parser.parse_args()
+    json_output = args.json
+    global JSON_OUTPUT
+    JSON_OUTPUT = json_output
 
     try:
-        if args.command == "save":
-            if len(args.target) == 2:
-                save_gnome_setting(*args.target)
-            elif len(args.target) == 4:
-                save_setting(*args.target)
+        set_active_profile(args.profile)
+        captured = io.StringIO()
+        exit_code = 0
+
+        with contextlib.redirect_stdout(captured):
+            if args.command == "save":
+                if len(args.target) == 2:
+                    save_gnome_setting(*args.target)
+                elif len(args.target) == 4:
+                    save_setting(*args.target)
+                else:
+                    raise ValueError(
+                        "Use SCHEMA KEY (GNOME) or FILE GROUP KEY TYPE (KDE)."
+                    )
+
+            elif args.command == "save-group":
+                save_group(args.file, args.group)
+
+            elif args.command == "apply":
+                apply_setting(*resolve_target(args.target))
+
+            elif args.command == "remove":
+                remove_setting(*resolve_target(args.target))
+
+            elif args.command == "apply-all":
+                exit_code = apply_all(dry_run=args.dry_run)
+
+            elif args.command == "update":
+                update_settings(args.search, update_all=args.all)
+
+            elif args.command == "autostart":
+                manage_autostart(args.action, args.method)
+
+            elif args.command == "profiles":
+                list_profiles()
+
+            elif args.command == "list":
+                list_settings(args.search, changed_only=args.changed)
+
             else:
-                raise ValueError(
-                    "Use SCHEMA KEY (GNOME) or FILE GROUP KEY TYPE (KDE)."
-                )
+                parser.print_help()
 
-        elif args.command == "save-group":
-            save_group(args.file, args.group)
-
-        elif args.command == "apply":
-            apply_setting(*resolve_target(args.target))
-
-        elif args.command == "remove":
-            remove_setting(*resolve_target(args.target))
-
-        elif args.command == "apply-all":
-            if apply_all(dry_run=args.dry_run):
-                sys.exit(1)
-
-        elif args.command == "update":
-            update_settings(args.search, update_all=args.all)
-
-        elif args.command == "autostart":
-            manage_autostart(args.action)
-
-        elif args.command == "list":
-            list_settings(args.search, changed_only=args.changed)
-
+        if json_output:
+            emit_json(
+                {
+                    "ok": exit_code == 0,
+                    "command": args.command,
+                    "profile": ACTIVE_PROFILE,
+                    "manifest": str(MANIFEST),
+                    "exit_code": exit_code,
+                    "output": captured.getvalue(),
+                }
+            )
+            if exit_code:
+                raise SystemExit(exit_code)
         else:
-            parser.print_help()
+            sys.stdout.write(captured.getvalue())
 
     except (
         OSError,
@@ -1475,8 +1782,17 @@ def main():
         RuntimeError,
         EOFError
     ) as error:
-        print(f"ERROR: {error}", file=sys.stderr)
-        sys.exit(1)
+        if json_output:
+            emit_json_error(
+                type(error).__name__,
+                str(error),
+                command=args.command,
+                profile=ACTIVE_PROFILE,
+                manifest=str(MANIFEST),
+            )
+        else:
+            print(f"ERROR: {error}", file=sys.stderr)
+        raise SystemExit(1)
 
 if __name__ == "__main__":
     if sys.argv[1:2] != ["__complete"]:
