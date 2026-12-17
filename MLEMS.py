@@ -279,6 +279,145 @@ def entry_identity(setting):
     return tuple(setting.get(field) for field in IDENTITY_FIELDS[backend])
 
 
+def get_completion_candidates(words):
+    """Returns shell completion candidates for the current command line."""
+
+    commands = [
+        "list", "apply", "apply-all", "update", "save", "save-group",
+        "remove", "autostart"
+    ]
+    if not words:
+        return commands
+    if len(words) == 1:
+        prefix = words[0].casefold()
+        return [command for command in commands if command.startswith(prefix)]
+
+    command = words[0]
+    previous = words[1:-1]
+    prefix = words[-1]
+
+    try:
+        settings = [
+            setting for setting in load_manifest()["settings"]
+            if isinstance(setting, dict)
+        ]
+    except (OSError, ValueError, json.JSONDecodeError):
+        settings = []
+
+    kde_settings = [
+        setting for setting in settings
+        if isinstance(setting, dict)
+        and setting.get("backend", DEFAULT_BACKEND) == BACKEND_KDE
+    ]
+    gnome_settings = [
+        setting for setting in settings
+        if isinstance(setting, dict)
+        and setting.get("backend") == BACKEND_GNOME
+    ]
+    candidates = []
+
+    def add_values(entries, field):
+        for setting in entries:
+            value = setting.get(field)
+            if (
+                isinstance(value, str)
+                and value
+                and "\n" not in value
+                and "\r" not in value
+                and value not in candidates
+            ):
+                candidates.append(value)
+
+    def add_manifest_terms():
+        for field in ("file", "group", "schema", "key"):
+            add_values(settings, field)
+
+    options = {
+        "list": ["--changed"],
+        "apply-all": ["--dry-run"],
+        "update": ["--all"],
+    }
+
+    if command not in commands:
+        candidates = []
+    elif prefix.startswith("-") or (not prefix and command in options):
+        candidates.extend(options.get(command, []))
+    elif command in ("apply", "remove"):
+        if len(previous) == 0:
+            add_manifest_terms()
+        elif len(previous) == 1:
+            filename_or_schema = previous[0]
+            for setting in kde_settings:
+                if setting.get("file") == filename_or_schema:
+                    add_values(
+                        [item for item in kde_settings
+                         if item.get("file") == filename_or_schema],
+                        "group"
+                    )
+            for setting in gnome_settings:
+                if setting.get("schema") == filename_or_schema:
+                    add_values(
+                        [item for item in gnome_settings
+                         if item.get("schema") == filename_or_schema],
+                        "key"
+                    )
+        elif len(previous) == 2:
+            filename, group = previous
+            add_values(
+                [setting for setting in kde_settings
+                 if setting.get("file") == filename
+                 and setting.get("group") == group],
+                "key"
+            )
+    elif command in ("list", "update"):
+        if not previous or all(item.startswith("-") for item in previous):
+            add_manifest_terms()
+    elif command == "save":
+        if len(previous) == 0:
+            add_values(kde_settings, "file")
+            add_values(gnome_settings, "schema")
+        elif len(previous) == 1:
+            filename_or_schema = previous[0]
+            add_values(
+                [setting for setting in kde_settings
+                 if setting.get("file") == filename_or_schema],
+                "group"
+            )
+            add_values(
+                [setting for setting in gnome_settings
+                 if setting.get("schema") == filename_or_schema],
+                "key"
+            )
+        elif len(previous) == 2:
+            filename, group = previous
+            add_values(
+                [setting for setting in kde_settings
+                 if setting.get("file") == filename
+                 and setting.get("group") == group],
+                "key"
+            )
+        elif len(previous) == 3:
+            candidates.extend(sorted(ALLOWED_TYPES))
+    elif command == "save-group":
+        if len(previous) == 0:
+            add_values(kde_settings, "file")
+        elif len(previous) == 1:
+            filename = previous[0]
+            add_values(
+                [setting for setting in kde_settings
+                 if setting.get("file") == filename],
+                "group"
+            )
+    elif command == "autostart" and not previous:
+        candidates.extend(["enable", "disable", "status"])
+
+    prefix = prefix.casefold()
+    return [
+        candidate for candidate in candidates
+        if candidate.casefold().startswith(prefix)
+    ]
+
+
 def missing_tool(backend):
     """Returns the name of a missing tool of the backend, or None."""
 
@@ -477,6 +616,110 @@ def save_setting(filename, group, key, value_type):
     print(f"Key:       {key}")
     print(f"Value:     {current_value}")
     print(f"Status:    {action}")
+    print("\nManifest saved successfully.")
+
+
+def list_kde_group_keys(path, group):
+    """Lists keys in a KConfig group without changing their values."""
+
+    keys = []
+    current_group = None
+
+    with path.open("r", encoding="utf-8") as file:
+        for line in file:
+            stripped = line.strip()
+
+            if not stripped or stripped.startswith(("#", ";")):
+                continue
+
+            if stripped.startswith("[") and stripped.endswith("]"):
+                current_group = stripped[1:-1]
+                current_group = re.sub(r"\]\[\$[ie]$", "", current_group)
+                current_group = re.sub(r"\[\$[ie]\]$", "", current_group)
+                continue
+
+            if current_group != group or "=" not in line:
+                continue
+
+            key = line.split("=", 1)[0].strip()
+            if key.endswith("[$d]"):
+                continue
+            key = re.sub(r"\[\$[ie]\]$", "", key)
+
+            if key and key not in keys:
+                keys.append(key)
+
+    return keys
+
+
+def infer_kde_type(value):
+    """Suggests a KDE type from a value's text; the user can override it."""
+
+    if value.lower() in {"true", "false"}:
+        return "bool"
+    if re.fullmatch(r"[+-]?\d+", value):
+        return "int"
+    if re.fullmatch(
+        r"[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)", value
+    ) or re.fullmatch(r"[+-]?(?:\d+\.\d*|\.\d+)", value):
+        return "double"
+    return "string"
+
+
+def save_group(filename, group):
+    """Saves every key in a KDE group, prompting for each value type."""
+
+    if not isinstance(group, str) or not group:
+        raise ValueError("Invalid or missing group name.")
+    if not sys.stdin.isatty():
+        raise ValueError("save-group requires an interactive terminal to select types.")
+
+    require_backend_tools(BACKEND_KDE)
+    config_path = resolve_config_file(filename, require_exists=True)
+    keys = list_kde_group_keys(config_path, group)
+
+    if not keys:
+        raise ValueError(f"No keys found in group: {filename} / {group}")
+
+    data = load_manifest()
+    values = {}
+    for key in keys:
+        value = read_current_value(config_path, group, key)
+        if value is None:
+            raise ValueError(f"Key not found: {filename} / {group} / {key}")
+        values[key] = value
+
+    entries = []
+    type_choices = ", ".join(sorted(ALLOWED_TYPES))
+    for key, value in values.items():
+        suggested_type = infer_kde_type(value)
+        while True:
+            selected_type = input(
+                f"Type for {key} ({type_choices}; suggested {suggested_type}): "
+            ).strip()
+            if not selected_type:
+                selected_type = suggested_type
+            if selected_type in ALLOWED_TYPES:
+                break
+            print(f"Unsupported type. Choose one of: {type_choices}")
+
+        entries.append({
+            "file": filename,
+            "group": group,
+            "key": key,
+            "type": selected_type,
+            "value": value
+        })
+
+    actions = [upsert_setting(data, entry) for entry in entries]
+    save_manifest(data)
+
+    print("MNEMOSYNE SAVE KDE GROUP")
+    print("========================")
+    print(f"File:      {filename}")
+    print(f"Group:     {group}")
+    for entry, action in zip(entries, actions):
+        print(f"{entry['key']}: {entry['value']} ({entry['type']}, {action})")
     print("\nManifest saved successfully.")
 
 
@@ -1061,6 +1304,15 @@ def manage_autostart(action):
 
 
 def main():
+    if sys.argv[1:2] == ["__complete"]:
+        try:
+            candidates = get_completion_candidates(sys.argv[2:])
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            candidates = []
+        if candidates:
+            print("\n".join(candidates))
+        return
+
     parser = argparse.ArgumentParser(
         prog="MNEMOSYNE",
         description=VERSION_STRING
@@ -1158,6 +1410,14 @@ def main():
         )
     )
 
+    save_group_parser = subparsers.add_parser(
+        "save-group",
+        help="Save every current setting in a KDE group"
+    )
+
+    save_group_parser.add_argument("file", help="KDE config file inside ~/.config")
+    save_group_parser.add_argument("group", help="KConfig group to save")
+
     autostart_parser = subparsers.add_parser(
         "autostart",
         help="Run apply-all automatically at login"
@@ -1180,6 +1440,9 @@ def main():
                 raise ValueError(
                     "Use SCHEMA KEY (GNOME) or FILE GROUP KEY TYPE (KDE)."
                 )
+
+        elif args.command == "save-group":
+            save_group(args.file, args.group)
 
         elif args.command == "apply":
             apply_setting(*resolve_target(args.target))
@@ -1209,11 +1472,13 @@ def main():
         KeyError,
         json.JSONDecodeError,
         subprocess.CalledProcessError,
-        RuntimeError
+        RuntimeError,
+        EOFError
     ) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         sys.exit(1)
 
 if __name__ == "__main__":
-    ensure_installation()
+    if sys.argv[1:2] != ["__complete"]:
+        ensure_installation()
     main()

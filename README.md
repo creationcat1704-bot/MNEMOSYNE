@@ -13,7 +13,7 @@ as for now this is the Idea of it at least... currently MNEMOSYNE manages settin
 
 - **Selective persistence** – Save only the settings you actually need.
 - **Multiple backends** – KDE (KConfig files) and GNOME (GSettings / dconf) in one manifest.
-- **Save** – Store individual KDE or GNOME settings.
+- **Save** – Store individual KDE or GNOME settings, or all keys in a KDE group.
 - **Apply** – Restore a specific saved setting (by its identifier, or by search term).
 - **Apply-all** – Restore all saved settings. Use `--dry-run` to preview the changes first.
 - **Update** – Refresh saved values from your current configuration.
@@ -73,6 +73,16 @@ python3 MLEMS.py save org.gnome.desktop.interface color-scheme
 ```
 
 For relocatable GNOME schemas append the path: `SCHEMA:/path/to/instance/`.
+
+### Save every key in a KDE group:
+
+```bash
+python3 MLEMS.py save-group kdeglobals General
+```
+
+The command prompts for each key's type. A type is suggested from the current
+value, but numeric and boolean-looking strings can be ambiguous; enter the
+correct type or press Enter to accept the suggestion.
 
 ### Apply a saved setting:
 
@@ -142,6 +152,18 @@ python3 MLEMS.py list --changed
 python3 MLEMS.py list --changed kwinrc
 ```
 
+## Shell completion
+
+Completion candidates are read from the manifest and include KDE files, groups
+and keys, as well as GNOME schemas and keys.
+
+- **Bash:** add `source /path/to/MNEMOSYNE/completions/mlems.bash` to `~/.bashrc`.
+- **Zsh:** add `/path/to/MNEMOSYNE/completions` to `fpath` in `~/.zshrc`, then run `autoload -Uz compinit && compinit`.
+- **Fish:** copy `completions/MLEMS.fish` to `~/.config/fish/completions/MLEMS.fish`.
+
+Start a new shell (or source the completion file) and use Tab after `MLEMS`,
+`apply`, `remove`, `save` or `save-group`.
+
 ## Manifest format
 
 KDE entries (no `backend` field needed):
@@ -165,6 +187,10 @@ MNEMOSYNE/
 ├── MLEMS.py
 ├── manifest.json
 ├── README.md
+├── completions/
+│   ├── mlems.bash
+│   ├── _mlems
+│   └── MLEMS.fish
 ├── LICENSE
 ```
 **after first-time-use**

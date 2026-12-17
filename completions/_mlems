@@ -1,0 +1,14 @@
+#compdef MLEMS
+
+_mlems() {
+    local -a preceding candidates
+
+    if (( CURRENT > 2 )); then
+        preceding=("${words[2,$((CURRENT - 1))]}")
+    fi
+
+    candidates=("${(@f)$(command MLEMS __complete "${preceding[@]}" "$PREFIX")}")
+    compadd -Q -- "${candidates[@]}"
+}
+
+compdef _mlems MLEMS
